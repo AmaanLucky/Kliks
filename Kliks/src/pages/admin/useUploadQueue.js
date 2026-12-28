@@ -12,6 +12,13 @@ export const ACCEPT = [...EXTENSIONS.map((e) => `.${e}`), ...MIME_TYPES].join(',
 const isPhoto = (file) =>
   EXTENSIONS.includes(file.name.split('.').pop().toLowerCase()) || MIME_TYPES.includes(file.type);
 
+/** Why a file can't be uploaded, or '' if it can. */
+export const rejectReason = (file) => {
+  if (!isPhoto(file)) return `${file.name} is not a supported photo type.`;
+  if (file.size > MAX_BYTES) return `${file.name} is larger than 25 MB.`;
+  return '';
+};
+
 const titleFromName = (name) => {
   const words = name
     .replace(/\.[^.]+$/, '')
@@ -54,8 +61,8 @@ export function useUploadQueue() {
     const rejected = [];
     const accepted = [];
     for (const file of files) {
-      if (!isPhoto(file)) rejected.push(`${file.name} is not a supported photo type.`);
-      else if (file.size > MAX_BYTES) rejected.push(`${file.name} is larger than 25 MB.`);
+      const reason = rejectReason(file);
+      if (reason) rejected.push(reason);
       else {
         accepted.push({
           id: ++nextId,

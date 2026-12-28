@@ -50,6 +50,12 @@ export const resetPassword = (resetToken, newPassword) =>
 export const uploadImage = (formData, token) =>
   request('/upload', { method: 'POST', token, body: formData });
 
+export const getProfile = () => request('/profile');
+
+// formData: image
+export const updateProfile = (formData, token) =>
+  request('/profile', { method: 'PUT', token, body: formData });
+
 // changes: any of { title, category, location, featured }
 export const updateImage = (id, changes, token) =>
   request(`/images/${id}`, { method: 'PATCH', token, json: changes });

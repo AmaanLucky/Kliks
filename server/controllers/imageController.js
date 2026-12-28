@@ -1,7 +1,8 @@
 const multer = require('multer');
 const Image = require('../models/Image');
 const imagekit = require('../utils/imagekit');
-const { detectType, safeFileName, readCamera, readSize } = require('../utils/imageFile');
+const { readCamera, readSize } = require('../utils/imageFile');
+const { storeImage } = require('../utils/storeImage');
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -88,32 +89,19 @@ exports.uploadImage = async (req, res) => {
   });
   if (error) return res.status(400).json({ error });
 
-  const type = detectType(req.file.buffer);
-  if (!type) return res.status(400).json({ error: 'Only JPEG, PNG, WebP, AVIF and HEIC images are allowed' });
-
-  let ikResponse;
-  try {
-    ikResponse = await imagekit.upload({
-      file:   req.file.buffer,
-      fileName: safeFileName(req.file.originalname, type),
-      folder: '/KliksImages',
-      responseFields: ['metadata'],
-    });
-  } catch (err) {
-    console.error('ImageKit upload failed:', err.message);
-    return res.status(502).json({ error: 'Image storage is not responding. Please try again.' });
-  }
+  const { stored, status, error: storeError } = await storeImage(req.file, '/KliksImages');
+  if (storeError) return res.status(status).json({ error: storeError });
 
   // one above the current highest, so a new photo comes first even after a reorder
   const top = await Image.findOne().sort({ order: -1 }).select('order').lean();
 
   const doc = await Image.create({
     ...fields,
-    imageUrl: ikResponse.url,
-    fileId:   ikResponse.fileId,
+    imageUrl: stored.url,
+    fileId:   stored.fileId,
     order:    (top?.order ?? 0) + 1,
-    ...readSize(ikResponse),
-    camera:   readCamera(ikResponse.metadata),
+    ...readSize(stored),
+    camera:   readCamera(stored.metadata),
   });
 
   res.status(201).json(toJson(doc));

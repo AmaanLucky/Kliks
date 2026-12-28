@@ -1,11 +1,9 @@
 import { usePhotos } from '../context/PhotosContext';
-import { imageUrl, srcSet } from '../lib/photo';
+import { portraitUrl } from '../lib/photo';
 import Reveal from './Reveal';
 
-const PORTRAIT = 'https://ik.imagekit.io/AmaanAhmed/KliksImages/IMG_20250917_220105.jpg?updatedAt=1758126883537';
-
 const About = () => {
-  const { photos } = usePhotos();
+  const { photos, portrait } = usePhotos();
   const facts = [
     ['Photos', photos.length],
     ['Places', new Set(photos.map((p) => p.location).filter(Boolean)).size],
@@ -17,8 +15,8 @@ const About = () => {
       <div className="shell grid items-center gap-10 md:grid-cols-[minmax(0,20rem)_1fr] lg:gap-20">
         <Reveal>
           <img
-            src={imageUrl(PORTRAIT, 'w-640,q-75')}
-            srcSet={srcSet(PORTRAIT, [320, 640, 960])}
+            src={portraitUrl(portrait, 640)}
+            srcSet={[320, 640, 960].map((w) => `${portraitUrl(portrait, w)} ${w}w`).join(', ')}
             sizes="(min-width: 768px) 320px, 14rem"
             alt="Amaan Ahmed"
             loading="lazy"

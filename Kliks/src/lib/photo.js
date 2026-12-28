@@ -20,6 +20,9 @@ export const imageUrl = (src, transform) =>
 export const srcSet = (src, widths, quality = 75) =>
   widths.map((w) => `${imageUrl(src, `w-${w},q-${quality}`)} ${w}w`).join(', ');
 
+/** Upright 4:5 crop around the face; z-0.7 zooms out to leave room for hair and shoulders. */
+export const portraitUrl = (src, width) => imageUrl(src, `w-${width},h-${width * 1.25},fo-face,z-0.7,q-75`);
+
 export const blurUrl = (photo) => photo.blur || imageUrl(photo.src, 'w-20,q-30,bl-4');
 
 /** Fills gaps in older records (category, location, shape) from photoMeta. The API returns null for fields never saved. */

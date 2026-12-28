@@ -24,6 +24,7 @@ const setupAdmin = require('../utils/setupAdmin');
 const Admin = require('../models/Admin');
 const Image = require('../models/Image');
 const Session = require('../models/Session');
+const Profile = require('../models/Profile');
 const app = require('../app');
 
 const PASSWORD = 'old plain password';
@@ -58,7 +59,7 @@ beforeEach(async () => {
     return { url: `https://images.example.test/${options.fileName}`, fileId: 'file1', width: 4000, height: 3000, ...ikExtra };
   };
   imagekit.deleteFile = async () => {};
-  await Promise.all([Admin.deleteMany(), Image.deleteMany(), Session.deleteMany()]);
+  await Promise.all([Admin.deleteMany(), Image.deleteMany(), Session.deleteMany(), Profile.deleteMany()]);
   // the shape the live database has today
   await Admin.collection.insertOne({ username: 'owner', password: PASSWORD });
   await setupAdmin();
@@ -308,6 +309,34 @@ test('upload refuses anything that is not a real, small enough image', async () 
   imagekit.upload = async () => { throw new Error('down'); };
   assert.equal((await post(form({ title: 'x' }))).status, 502);
   assert.equal(await Image.countDocuments(), 0);
+});
+
+test('profile photo: needs login, replaces the old file, stays out of the gallery', async () => {
+  const deleted = [];
+  imagekit.deleteFile = async id => { deleted.push(id); };
+  const token = await login();
+  const put = (data, auth = token) => call('PUT', '/api/profile', data, auth);
+  assert.deepEqual((await call('GET', '/api/profile')).body, { src: null });
+  assert.equal((await put(form({}), null)).status, 401);
+  assert.equal((await put(form({}, null))).status, 400);
+  assert.equal((await put(form({}, Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>')))).status, 400);
+  assert.equal(uploads.length, 0);
+
+  const first = await put(form({}));
+  assert.equal(first.status, 200);
+  assert.equal(uploads[0].folder, '/KliksImages/profile');
+  assert.deepEqual(deleted, []);
+  assert.equal((await call('GET', '/api/profile')).body.src, first.body.src);
+
+  const second = await put(form({}, JPEG, 'second.jpg'));
+  assert.deepEqual(deleted, ['file1']);
+  assert.match(second.body.src, /second/);
+  assert.equal(await Profile.countDocuments(), 1);
+  assert.equal(await Image.countDocuments(), 0);
+
+  imagekit.upload = async () => { throw new Error('down'); };
+  assert.equal((await put(form({}))).status, 502);
+  assert.equal((await call('GET', '/api/profile')).body.src, second.body.src);
 });
 
 test('png, webp, avif and heic are recognised', () => {

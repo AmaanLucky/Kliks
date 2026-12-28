@@ -8,6 +8,7 @@ import { call } from './call';
 import Message from './Message';
 import { DeleteDialog, EditDialog } from './PhotoDialogs';
 import PhotoGrid from './PhotoGrid';
+import ProfilePhoto from './ProfilePhoto';
 import UploadPanel from './UploadPanel';
 import { useSlow } from './useSlow';
 
@@ -111,7 +112,12 @@ export default function Dashboard({ token, queue, onLogout, onSessionEnd }) {
         </button>
       </div>
 
-      {!arranging && <UploadPanel queue={queue} onUpload={upload} />}
+      {!arranging && (
+        <>
+          <UploadPanel queue={queue} onUpload={upload} />
+          <ProfilePhoto token={token} onSaved={() => succeed('Profile photo changed')} onSessionEnd={onSessionEnd} />
+        </>
+      )}
 
       <section aria-labelledby="library-heading">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">

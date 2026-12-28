@@ -1,7 +1,8 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import snapshot from '../data/photos.json';
-import { getAllImages } from '../api/images';
+import savedProfile from '../data/profile.json';
+import { getAllImages, getProfile } from '../api/images';
 import { enrich } from '../lib/photo';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 
@@ -13,7 +14,14 @@ export function PhotosProvider({ children }) {
   const [photos, setPhotos] = useState(() => snapshot.map(enrich));
   const [isLive, setIsLive] = useState(false);
   const [likes, setLikes] = useLocalStorage('likedPhotos', []);
+  const [portrait, setPortrait] = useState(savedProfile.src);
   const [filter, setFilter] = useState('all');
+
+  useEffect(() => {
+    getProfile()
+      .then(({ src }) => src && setPortrait(src))
+      .catch(() => {});
+  }, []);
 
   // Runs on arrival and again after leaving the admin page, so edits made there show up.
   const onAdmin = useLocation().pathname.startsWith('/admin');
@@ -45,9 +53,11 @@ export function PhotosProvider({ children }) {
       likes,
       filter,
       setFilter,
+      portrait,
+      setPortrait,
       toggleLike: (id) => setLikes((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id])),
     };
-  }, [photos, isLive, likes, filter, setLikes]);
+  }, [photos, isLive, likes, filter, portrait, setLikes]);
 
   return <PhotosContext.Provider value={value}>{children}</PhotosContext.Provider>;
 }

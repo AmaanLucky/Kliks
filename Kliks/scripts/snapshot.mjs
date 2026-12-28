@@ -1,4 +1,4 @@
-// Saves the live photo list to src/data/photos.json so the gallery appears instantly,
+// Saves the live photo list and profile photo to src/data so they appear instantly,
 // even while the backend is waking up. Also rewrites public/sitemap.xml.
 // Runs before each Render build, or by hand: npm run snapshot
 import { writeFile } from 'node:fs/promises';
@@ -42,6 +42,11 @@ try {
   );
 
   await writeFile(new URL('../src/data/photos.json', import.meta.url), `${JSON.stringify(photos, null, 1)}\n`);
+
+  const profile = await fetch(`${API}/api/profile`, { signal: AbortSignal.timeout(30000) }).then((r) => (r.ok ? r.json() : {}));
+  if (profile.src) {
+    await writeFile(new URL('../src/data/profile.json', import.meta.url), `${JSON.stringify({ src: profile.src })}\n`);
+  }
 
   const urls = ['/', ...photos.map((p) => `/photo/${p.id}`)];
   await writeFile(
