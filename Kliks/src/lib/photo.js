@@ -12,6 +12,9 @@ export const CATEGORIES = [
 
 export const categoryLabel = (id) => CATEGORIES.find((c) => c.id === id)?.label ?? '';
 
+/** A photo's address. Render only serves the photo's own link preview when the slash at the end is there. */
+export const photoPath = (id) => `/photo/${id}/`;
+
 const fileKey = (src) => src.split('/').pop().split('?')[0];
 
 /** Resized image URL through ImageKit, e.g. imageUrl(src, 'w-600,q-75'). */

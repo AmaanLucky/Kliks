@@ -71,6 +71,26 @@ export const reorderImages = (ids, token) =>
 
 export const deleteImage = (id, token) => request(`/images/${id}`, { method: 'DELETE', token });
 
-/** Resolves to { likes }, the photo's new total. */
+/** Resolves to { likes, version }: the photo's new total, and a number that rises with every change. */
 export const sendLike = (id, liked, visitor) =>
   request(`/images/${id}/like`, { method: 'POST', json: { liked, visitor } });
+
+/** Opens a stream of like counts. Returns a function that closes it. */
+export const openLikeFeed = (onAll, onLike) => {
+  let source;
+  let timer;
+  const connect = () => {
+    source = new EventSource(`${BASE}/api/likes/live`);
+    source.addEventListener('all', (e) => onAll(JSON.parse(e.data)));
+    source.addEventListener('like', (e) => onLike(JSON.parse(e.data)));
+    source.onerror = () => {
+      // The browser reconnects after a dropped connection, but gives up when the server refuses.
+      if (source.readyState === EventSource.CLOSED) timer = setTimeout(connect, 30000);
+    };
+  };
+  connect();
+  return () => {
+    clearTimeout(timer);
+    source.close();
+  };
+};

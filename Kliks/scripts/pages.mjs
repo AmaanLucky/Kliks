@@ -3,7 +3,7 @@
 // Also writes sitemap.xml and robots.txt.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { enrich, imageUrl } from '../src/lib/photo.js';
+import { enrich, imageUrl, photoPath } from '../src/lib/photo.js';
 
 /** The website's address, without a trailing slash. Set VITE_SITE_URL when it gets its own domain. */
 export const siteUrl = (env) => (env.VITE_SITE_URL || 'https://kliks.onrender.com').trim().replace(/\/+$/, '');
@@ -21,7 +21,7 @@ const meta = (name, content) =>
 const photoHead = (photo, site) => {
   const title = `${photo.title} | Kliks`;
   const description = `${photo.title}${photo.location ? `, ${photo.location}` : ''}. Photographed by Amaan Ahmed.`;
-  const url = `${site}/photo/${photo.id}`;
+  const url = `${site}${photoPath(photo.id)}`;
   // f-jpg because some originals are HEIC, which preview readers cannot show.
   const image = imageUrl(photo.src, 'w-1200,h-630,fo-auto,q-80,f-jpg');
   return [
@@ -55,7 +55,7 @@ const writePages = async (root, outDir, site) => {
       const folder = join(outDir, 'photo', photo.id);
       await mkdir(folder, { recursive: true });
       await writeFile(join(folder, 'index.html'), html.replace(HEAD, () => photoHead(photo, site)));
-      paths.push(`/photo/${photo.id}`);
+      paths.push(photoPath(photo.id));
     } catch (err) {
       console.warn(`No link preview for photo ${record?.id}: ${err.message}`);
     }

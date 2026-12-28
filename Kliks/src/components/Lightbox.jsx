@@ -4,7 +4,7 @@ import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { Helmet } from 'react-helmet-async';
 import { usePhotos } from '../context/PhotosContext';
 import { shrinkInto } from '../lib/morph';
-import { blurUrl, imageUrl, srcSet } from '../lib/photo';
+import { blurUrl, imageUrl, photoPath, srcSet } from '../lib/photo';
 import { useViewCount } from '../lib/track';
 import PhotoInfo from './PhotoInfo';
 
@@ -39,7 +39,7 @@ const Lightbox = () => {
     shrinkInto(id, () => navigate(-1));
   };
   const go = (target) =>
-    target && !closing.current && navigate(`/photo/${target.id}`, { replace: true, state: { ...state, thumb: null } });
+    target && !closing.current && navigate(photoPath(target.id), { replace: true, state: { ...state, thumb: null } });
 
   useEffect(() => {
     const dialog = dialogRef.current;

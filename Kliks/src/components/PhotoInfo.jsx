@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Heart, Link2, Mail, Share2, Smartphone } from 'lucide-react';
 import { usePhotos } from '../context/PhotosContext';
-import { categoryLabel, wallpaperUrl } from '../lib/photo';
+import { categoryLabel, photoPath, wallpaperUrl } from '../lib/photo';
 
 const cameraLine = (camera) => {
   if (!camera) return '';
@@ -16,7 +16,7 @@ const PhotoInfo = ({ photo, as: Heading = 'h2' }) => {
   const [message, setMessage] = useState('');
   const liked = likes.includes(photo.id);
   const count = likeCount(photo);
-  const url = `${window.location.origin}/photo/${photo.id}`;
+  const url = `${window.location.origin}${photoPath(photo.id)}`;
   const camera = cameraLine(photo.camera);
 
   const share = async () => {

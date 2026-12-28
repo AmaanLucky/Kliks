@@ -21,6 +21,7 @@ router.patch('/images/:id', auth, wrap(images.updateImage));
 router.delete('/images/:id', auth, wrap(images.deleteImage));
 
 router.post('/images/:id/like', limit.like, wrap(stats.like));
+router.get('/likes/live', limit.view, wrap(stats.live));
 router.post('/images/:id/view', limit.view, wrap(stats.view));
 router.post('/visit', limit.view, wrap(stats.visit));
 router.get('/stats', auth, wrap(stats.getStats));

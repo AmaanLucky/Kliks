@@ -1,5 +1,6 @@
 import { Link, useLocation } from 'react-router-dom';
 import { useOpenPhoto } from '../hooks/useOpenPhoto';
+import { photoPath } from '../lib/photo';
 
 /** Opens a photo over the current page. `list` holds the ids to step through in the viewer. */
 const PhotoLink = ({ photo, list, children, ...props }) => {
@@ -13,7 +14,7 @@ const PhotoLink = ({ photo, list, children, ...props }) => {
   };
 
   return (
-    <Link to={`/photo/${photo.id}`} state={{ background: location, list }} onClick={onClick} {...props}>
+    <Link to={photoPath(photo.id)} state={{ background: location, list }} onClick={onClick} {...props}>
       {children}
     </Link>
   );

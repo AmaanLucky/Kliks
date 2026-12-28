@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { sendLike } from '../api/images';
+import { openLikeFeed, sendLike } from '../api/images';
 import { useLocalStorage } from './useLocalStorage';
 
 const KEY = 'likesOnServer';
@@ -34,6 +34,7 @@ const visitorId = async () => {
 
 const counted = (state) => state?.startsWith('on') ?? false;
 const unsure = (state) => state?.endsWith('?') ?? false;
+const confirmed = (liked, { likes, version }) => [liked ? 'on' : 'off', likes, version].join('|');
 
 /**
  * Likes are kept in this browser and sent to the server one at a time.
@@ -41,8 +42,11 @@ const unsure = (state) => state?.endsWith('?') ?? false;
  * `server` remembers, per photo, whether the count we hold includes this visitor: 'on' or 'off'.
  * A '?' is added while a change is being sent and only removed when the server confirms, so a lost
  * reply or a page closed too early is always sent again. Sending the same thing twice is harmless.
+ * Once confirmed, the count and its version follow, as in 'on|12|1766900000000', for other open tabs.
+ *
+ * Counts changed by other people arrive live. Each has a version, so an older one never replaces a newer one.
  */
-export function useSharedLikes(ready, changeCount) {
+export function useSharedLikes(photos, ready, setCounts) {
   const [likes, setLikes] = useLocalStorage('likedPhotos', []);
   const [server, setServer] = useState(() => read(KEY, {}));
   const latest = useRef(server);
@@ -50,6 +54,40 @@ export function useSharedLikes(ready, changeCount) {
   const due = useRef(true); // on arrival and after a tap here; a tap in another tab is sent by that tab
   const failed = useRef(new Set());
   const [, retry] = useState(0);
+  const versions = useRef({});
+  const held = useRef({}); // counts that arrived while our own change to the same photo was being sent
+  const ids = useRef([]);
+  ids.current = photos.map((p) => p.id);
+
+  /** changes: { photoId: { likes, version } } */
+  const receive = useCallback(
+    (changes) => {
+      const fresh = {};
+      Object.entries(changes).forEach(([id, change]) => {
+        const last = versions.current[id] ?? 0;
+        if (unsure(latest.current[id])) {
+          // It may or may not include our own like; the reply to our request settles that.
+          if (change.version >= (held.current[id]?.version ?? 0)) held.current[id] = change;
+        } else if (change.version >= last) {
+          versions.current[id] = change.version;
+          fresh[id] = change.likes;
+        }
+      });
+      if (Object.keys(fresh).length) setCounts(fresh);
+    },
+    [setCounts],
+  );
+
+  /** After a change of ours is confirmed: its count, then anything newer that was waiting. */
+  const settle = useCallback(
+    (id, change) => {
+      const waiting = held.current[id];
+      delete held.current[id];
+      if (change) receive({ [id]: change });
+      if (waiting) receive({ [id]: waiting });
+    },
+    [receive],
+  );
 
   const record = useCallback((id, state) => {
     latest.current = { ...latest.current, [id]: state };
@@ -82,35 +120,58 @@ export function useSharedLikes(ready, changeCount) {
           retry((n) => n + 1); // move on to the next one
           return;
         }
-        if (!gone) changeCount(id, () => result.likes);
-        record(id, liked ? 'on' : 'off');
+        record(id, gone ? (liked ? 'on' : 'off') : confirmed(liked, result));
+        settle(id, gone ? null : result);
       });
   });
 
+  const sendAgain = useCallback(() => {
+    due.current = true;
+    failed.current.clear();
+    retry((n) => n + 1);
+  }, []);
+
   useEffect(() => {
-    const again = () => {
-      due.current = true;
-      failed.current.clear();
-      retry((n) => n + 1);
-    };
-    // Another tab confirmed a like: this tab's count has to move with it.
+    // Another tab sent or confirmed a like: whether our count includes it changes too.
     const onStorage = (e) => {
       if (e.key !== KEY || !e.newValue) return;
-      const next = JSON.parse(e.newValue);
-      Object.keys(next).forEach((id) => {
-        const change = Number(counted(next[id])) - Number(counted(latest.current[id]));
-        if (change) changeCount(id, (count) => count + change);
+      const before = latest.current;
+      latest.current = JSON.parse(e.newValue);
+      setServer(latest.current);
+      Object.entries(latest.current).forEach(([id, state]) => {
+        if (state === before[id] || unsure(state)) return;
+        const [, likes, version] = state.split('|');
+        settle(id, version && { likes: Number(likes), version: Number(version) });
       });
-      latest.current = next;
-      setServer(next);
     };
-    window.addEventListener('online', again);
+    window.addEventListener('online', sendAgain);
     window.addEventListener('storage', onStorage);
     return () => {
-      window.removeEventListener('online', again);
+      window.removeEventListener('online', sendAgain);
       window.removeEventListener('storage', onStorage);
     };
-  }, [changeCount]);
+  }, [settle, sendAgain]);
+
+  // Live counts, only while the page is being looked at. Every connection starts with all the counts.
+  useEffect(() => {
+    if (!ready) return undefined;
+    let close;
+    const onAll = ({ likes: counts, version }) => {
+      receive(Object.fromEntries(ids.current.map((id) => [id, { likes: counts[id] ?? 0, version }])));
+      if (failed.current.size) sendAgain(); // the server is back: send what is waiting
+    };
+    const onLike = ({ id, ...change }) => receive({ [id]: change });
+    const update = () => {
+      close?.();
+      close = document.hidden ? null : openLikeFeed(onAll, onLike);
+    };
+    update();
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      document.removeEventListener('visibilitychange', update);
+      close?.();
+    };
+  }, [ready, receive, sendAgain]);
 
   const toggleLike = useCallback(
     (id) => {

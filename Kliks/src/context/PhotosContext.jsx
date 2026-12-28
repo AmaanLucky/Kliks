@@ -14,10 +14,10 @@ export function PhotosProvider({ children }) {
   // Start from the saved list, then swap in the live one once the server answers.
   const [photos, setPhotos] = useState(() => snapshot.map(enrich));
   const [isLive, setIsLive] = useState(false);
-  const changeCount = useCallback((id, change) => {
-    setPhotos((all) => all.map((p) => (p.id === id ? { ...p, likes: change(p.likes ?? 0) } : p)));
+  const setCounts = useCallback((counts) => {
+    setPhotos((all) => all.map((p) => ((counts[p.id] ?? p.likes) === p.likes ? p : { ...p, likes: counts[p.id] })));
   }, []);
-  const { likes, toggleLike, likeCount } = useSharedLikes(isLive, changeCount);
+  const { likes, toggleLike, likeCount } = useSharedLikes(photos, isLive, setCounts);
   const [portrait, setPortrait] = useState(savedProfile.src);
   const [filter, setFilter] = useState('all');
   const [colour, setColour] = useState(null);

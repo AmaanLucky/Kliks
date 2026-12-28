@@ -407,12 +407,12 @@ test('likes count once per visitor and can be taken back', async () => {
   const [a, b] = [await addOld('a', '2024-01-01'), await addOld('b', '2024-01-02')];
   const like = (id, liked, visitor) => call('POST', `/api/images/${id}/like`, { liked, visitor });
   const [one, two] = ['visitor-one-1234567', 'visitor-two-1234567'];
-  assert.deepEqual((await like(a, true, one)).body, { likes: 1 });
-  assert.deepEqual((await like(a, true, one)).body, { likes: 1 });
-  assert.deepEqual((await like(a, true, two)).body, { likes: 2 });
-  assert.deepEqual((await like(b, true, one)).body, { likes: 1 });
-  assert.deepEqual((await like(a, false, one)).body, { likes: 1 });
-  assert.deepEqual((await like(a, false, one)).body, { likes: 1 });
+  assert.equal((await like(a, true, one)).body.likes, 1);
+  assert.equal((await like(a, true, one)).body.likes, 1);
+  assert.equal((await like(a, true, two)).body.likes, 2);
+  assert.equal((await like(b, true, one)).body.likes, 1);
+  assert.equal((await like(a, false, one)).body.likes, 1);
+  assert.equal((await like(a, false, one)).body.likes, 1);
   assert.equal((await call('GET', `/api/images/${a}`)).body.likes, 1);
 
   await Promise.all(Array.from({ length: 5 }, () => like(a, true, one)));
@@ -456,6 +456,31 @@ test('likes stay exact when many visitors like and unlike at once', async () => 
   assert.equal((await call('PATCH', `/api/images/${photos[0]}`, { title: 'new', likes: 99 }, token)).body.likes, 1);
   await call('DELETE', `/api/images/${photos[0]}`, null, token);
   assert.equal(await Like.countDocuments(), 0);
+});
+
+test('open pages are told about every like, in order', async () => {
+  const id = await addOld('a', '2024-01-01');
+  const like = (n, liked = true) => call('POST', `/api/images/${id}/like`, { liked, visitor: `live-visitor-number-${n}` });
+  await like(0);
+  const abort = new AbortController();
+  const res = await fetch(`${base}/api/likes/live`, { headers: { 'CF-Connecting-IP': ip }, signal: abort.signal });
+  assert.match(res.headers.get('content-type'), /text\/event-stream/);
+  let text = '';
+  const reading = (async () => { for await (const chunk of res.body) text += Buffer.from(chunk); })().catch(() => {});
+  const events = () => [...text.matchAll(/event: (\w+)\ndata: (.*)\n/g)].map(m => ({ type: m[1], ...JSON.parse(m[2]) }));
+  const until = async n => { for (let i = 0; i < 100 && events().length < n; i++) await new Promise(r => setTimeout(r, 20)); };
+  await until(1);
+  assert.deepEqual([events()[0].type, events()[0].likes], ['all', { [id]: 1 }]);
+
+  await Promise.all(Array.from({ length: 10 }, (_, n) => like(n + 1)));
+  await like(0, false);
+  await until(12);
+  const changes = events().slice(1);
+  assert.deepEqual(changes.map(e => e.likes), [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 10]);
+  assert.ok(changes.every((e, i) => e.version > (changes[i - 1] ?? events()[0]).version));
+  assert.equal(text.includes('visitor'), false);
+  abort.abort();
+  await reading;
 });
 
 test('one address can only send so many likes', async () => {

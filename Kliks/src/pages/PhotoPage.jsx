@@ -2,7 +2,7 @@ import { Link, useParams } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
 import { ArrowLeft } from 'lucide-react';
 import { usePhotos } from '../context/PhotosContext';
-import { blurUrl, imageUrl, srcSet } from '../lib/photo';
+import { blurUrl, imageUrl, photoPath, srcSet } from '../lib/photo';
 import { useViewCount } from '../lib/track';
 import PhotoCard from '../components/PhotoCard';
 import PhotoInfo from '../components/PhotoInfo';
@@ -33,8 +33,8 @@ const PhotoPage = () => {
         <title>{`${photo.title} | Kliks`}</title>
         <meta name="description" content={`${photo.title}${photo.location ? `, ${photo.location}` : ''}. Photographed by Amaan Ahmed.`} />
         <meta property="og:title" content={`${photo.title} | Kliks`} />
-        <link rel="canonical" href={`${import.meta.env.VITE_SITE_URL}/photo/${photo.id}`} />
-        <meta property="og:url" content={`${import.meta.env.VITE_SITE_URL}/photo/${photo.id}`} />
+        <link rel="canonical" href={`${import.meta.env.VITE_SITE_URL}${photoPath(photo.id)}`} />
+        <meta property="og:url" content={`${import.meta.env.VITE_SITE_URL}${photoPath(photo.id)}`} />
         <meta property="og:image" content={imageUrl(photo.src, 'w-1200,h-630')} />
       </Helmet>
       <Link to="/#gallery" className="btn -ml-4 px-4 hover:bg-surface">
