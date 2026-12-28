@@ -1,7 +1,8 @@
 import { useId } from 'react';
+import { placeCoords } from '../../data/places';
 import { CATEGORIES } from '../../lib/photo';
 
-/** Title, category, location and featured inputs, shared by the upload queue and the edit dialog. */
+/** Title, category, location, map position and featured inputs, shared by the upload queue and the edit dialog. */
 export default function PhotoFields({ values, onChange, disabled }) {
   const id = useId();
   return (
@@ -43,6 +44,24 @@ export default function PhotoFields({ values, onChange, disabled }) {
           onChange={(e) => onChange({ location: e.target.value })}
           disabled={disabled}
         />
+      </div>
+      <div className="sm:col-span-2">
+        <label className="field-label" htmlFor={`${id}-position`}>Map position (optional)</label>
+        <input
+          id={`${id}-position`}
+          className="field"
+          value={values.position}
+          maxLength={60}
+          placeholder="17.3616, 78.4747"
+          aria-describedby={`${id}-position-hint`}
+          onChange={(e) => onChange({ position: e.target.value })}
+          disabled={disabled}
+        />
+        <p id={`${id}-position-hint`} className="mt-2 text-sm text-muted">
+          {!values.position.trim() && placeCoords[values.location.trim()]
+            ? 'This location is already on the map. Leave this empty unless you want to move it.'
+            : 'In Google Maps, right-click the spot and click the two numbers to copy them, then paste them here. Everyone can see this, so avoid private homes.'}
+        </p>
       </div>
       <label className="flex min-h-[44px] items-center gap-3 text-sm font-medium sm:col-span-2 sm:justify-self-start">
         <input

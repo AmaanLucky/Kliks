@@ -50,13 +50,19 @@ export const resetPassword = (resetToken, newPassword) =>
 export const uploadImage = (formData, token) =>
   request('/upload', { method: 'POST', token, body: formData });
 
+export const countVisit = () => request('/visit', { method: 'POST', keepalive: true });
+
+export const countView = (id) => request(`/images/${id}/view`, { method: 'POST', keepalive: true });
+
+export const getStats = (token) => request('/stats', { token });
+
 export const getProfile = () => request('/profile');
 
 // formData: image
 export const updateProfile = (formData, token) =>
   request('/profile', { method: 'PUT', token, body: formData });
 
-// changes: any of { title, category, location, featured }
+// changes: any of { title, category, location, featured, coords }
 export const updateImage = (id, changes, token) =>
   request(`/images/${id}`, { method: 'PATCH', token, json: changes });
 
@@ -64,3 +70,7 @@ export const reorderImages = (ids, token) =>
   request('/images/order', { method: 'PUT', token, json: { ids } });
 
 export const deleteImage = (id, token) => request(`/images/${id}`, { method: 'DELETE', token });
+
+/** Resolves to { likes }, the photo's new total. */
+export const sendLike = (id, liked, visitor) =>
+  request(`/images/${id}/like`, { method: 'POST', json: { liked, visitor } });

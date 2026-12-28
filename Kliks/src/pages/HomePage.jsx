@@ -10,6 +10,8 @@ const HomePage = () => (
   <>
     <Helmet>
       <title>Kliks | Photography by Amaan Ahmed</title>
+      <meta name="description" content="Skies, railways, streets, nature and miniature cars, photographed by Amaan Ahmed in and around Hyderabad." />
+      <link rel="canonical" href={`${import.meta.env.VITE_SITE_URL}/`} />
     </Helmet>
     <Hero />
     <Gallery />

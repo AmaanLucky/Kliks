@@ -25,6 +25,9 @@ const Admin = require('../models/Admin');
 const Image = require('../models/Image');
 const Session = require('../models/Session');
 const Profile = require('../models/Profile');
+const Like = require('../models/Like');
+const DailyCount = require('../models/DailyCount');
+const corsOrigin = require('../utils/corsOrigin');
 const app = require('../app');
 
 const PASSWORD = 'old plain password';
@@ -35,7 +38,7 @@ let mongo, server, base, ip, emails, uploads, ikExtra, ipCount = 0;
 before(async () => {
   mongo = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
   await mongoose.connect(mongo.getUri());
-  await Promise.all([Admin.init(), Session.init()]);
+  await Promise.all([Admin.init(), Session.init(), Like.init(), DailyCount.init()]);
   server = app.listen(0);
   base = `http://127.0.0.1:${server.address().port}`;
 });
@@ -59,7 +62,7 @@ beforeEach(async () => {
     return { url: `https://images.example.test/${options.fileName}`, fileId: 'file1', width: 4000, height: 3000, ...ikExtra };
   };
   imagekit.deleteFile = async () => {};
-  await Promise.all([Admin.deleteMany(), Image.deleteMany(), Session.deleteMany(), Profile.deleteMany()]);
+  await Promise.all([Admin.deleteMany(), Image.deleteMany(), Session.deleteMany(), Profile.deleteMany(), Like.deleteMany(), DailyCount.deleteMany()]);
   // the shape the live database has today
   await Admin.collection.insertOne({ username: 'owner', password: PASSWORD });
   await setupAdmin();
@@ -227,7 +230,7 @@ test('old photos return null / default for the new fields', async () => {
   const id = await addOld('old', '2024-01-01');
   const expected = {
     id, src: 'https://x.test/old', title: 'old', createdAt: '2024-01-01T00:00:00.000Z',
-    category: null, location: null, featured: null, order: 0, width: null, height: null, camera: null,
+    category: null, location: null, featured: null, order: 0, width: null, height: null, camera: null, coords: null, likes: 0,
   };
   assert.deepEqual((await call('GET', `/api/images/${id}`)).body, expected);
   assert.deepEqual((await call('GET', '/api/images')).body, { images: [expected], total: 1, page: 1, pages: 1 });
@@ -273,7 +276,7 @@ test('upload stores size and camera, never GPS', async () => {
   assert.equal(res.status, 201);
   const { id, src, createdAt, ...rest } = res.body;
   assert.deepEqual(rest, {
-    title: 'Tracks', category: 'railways', location: 'Hyderabad', featured: true, order: 1, width: 3000, height: 4000,
+    title: 'Tracks', category: 'railways', location: 'Hyderabad', featured: true, order: 1, coords: null, likes: 0, width: 3000, height: 4000,
     camera: { make: 'OnePlus', model: 'CPH2447', aperture: 'f/1.8', shutter: '1/250s', iso: '100', focalLength: '5.6mm' },
   });
   assert.match(uploads[0].fileName, /^\d+_[A-Za-z0-9_-]+\.jpg$/);
@@ -398,4 +401,104 @@ test('headers and CORS preflight', async () => {
   const { headers } = await call('GET', '/health');
   assert.equal(headers.get('x-powered-by'), null);
   assert.equal(headers.get('x-content-type-options'), 'nosniff');
+});
+
+test('likes count once per visitor and can be taken back', async () => {
+  const [a, b] = [await addOld('a', '2024-01-01'), await addOld('b', '2024-01-02')];
+  const like = (id, liked, visitor) => call('POST', `/api/images/${id}/like`, { liked, visitor });
+  const [one, two] = ['visitor-one-1234567', 'visitor-two-1234567'];
+  assert.deepEqual((await like(a, true, one)).body, { likes: 1 });
+  assert.deepEqual((await like(a, true, one)).body, { likes: 1 });
+  assert.deepEqual((await like(a, true, two)).body, { likes: 2 });
+  assert.deepEqual((await like(b, true, one)).body, { likes: 1 });
+  assert.deepEqual((await like(a, false, one)).body, { likes: 1 });
+  assert.deepEqual((await like(a, false, one)).body, { likes: 1 });
+  assert.equal((await call('GET', `/api/images/${a}`)).body.likes, 1);
+
+  await Promise.all(Array.from({ length: 5 }, () => like(a, true, one)));
+  assert.equal((await call('GET', `/api/images/${a}`)).body.likes, 2);
+
+  assert.equal(JSON.stringify(await Like.find().lean()).includes('visitor'), false);
+  for (const body of [{}, { liked: 'yes', visitor: one }, { liked: true, visitor: 'short' }, { liked: true, visitor: { $ne: 1 } }]) {
+    assert.equal((await call('POST', `/api/images/${a}/like`, body)).status, 400);
+  }
+  assert.equal((await like('0'.repeat(24), true, one)).status, 404);
+});
+
+test('likes stay exact when many visitors like and unlike at once', async () => {
+  const photos = [await addOld('a', '2024-01-01'), await addOld('b', '2024-01-02'), await addOld('c', '2024-01-03')];
+  const send = (n, id, liked) => fetch(`${base}/api/images/${id}/like`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': `10.9.${n}.1` },
+    body: JSON.stringify({ liked, visitor: `visitor-number-${n}-abcdef` }),
+  }).then(async r => { assert.equal(r.status, 200); return (await r.json()).likes; });
+
+  // 25 visitors, each making 30 random changes in order, all at the same time
+  const model = photos.map(() => new Set());
+  await Promise.all(Array.from({ length: 25 }, async (_, n) => {
+    for (let i = 0; i < 30; i++) {
+      const p = Math.floor(Math.random() * 3), liked = Math.random() < 0.6;
+      const count = await send(n, photos[p], liked);
+      assert.ok(count >= (liked ? 1 : 0) && count <= 25);
+      model[p][liked ? 'add' : 'delete'](n);
+    }
+  }));
+  const listed = (await call('GET', '/api/images')).body.images;
+  photos.forEach((id, p) => assert.equal(listed.find(i => i.id === id).likes, model[p].size));
+
+  // everyone takes everything back
+  await Promise.all(photos.flatMap(id => Array.from({ length: 25 }, (_, n) => send(n, id, false))));
+  assert.ok((await call('GET', '/api/images')).body.images.every(i => i.likes === 0));
+
+  // likes survive an edit, and go when the photo goes
+  await send(1, photos[0], true);
+  const token = await login();
+  assert.equal((await call('PATCH', `/api/images/${photos[0]}`, { title: 'new', likes: 99 }, token)).body.likes, 1);
+  await call('DELETE', `/api/images/${photos[0]}`, null, token);
+  assert.equal(await Like.countDocuments(), 0);
+});
+
+test('one address can only send so many likes', async () => {
+  const id = await addOld('a', '2024-01-01');
+  const results = await Promise.all(Array.from({ length: 160 }, (_, n) =>
+    call('POST', `/api/images/${id}/like`, { liked: true, visitor: `script-visitor-${n}-xyz` })));
+  assert.equal(results.filter(r => r.status === 200).length, 150);
+  assert.equal(results.filter(r => r.status === 429).length, 10);
+  assert.equal(await Like.countDocuments(), 150);
+});
+
+test('views and visits are counted per day, for the admin only', async () => {
+  const [a, b] = [await addOld('a', '2024-01-01'), await addOld('b', '2024-01-02')];
+  const view = id => call('POST', `/api/images/${id}/view`);
+  await Promise.all([view(a), view(a), view(a), view(b), call('POST', '/api/visit'), call('POST', '/api/visit')]);
+  assert.equal((await view('0'.repeat(24))).status, 404);
+  await fetch(`${base}/api/visit`, { method: 'POST', headers: { 'User-Agent': 'Googlebot/2.1' } });
+  await DailyCount.create({ day: '2020-01-01', image: a, count: 50 });
+
+  assert.equal((await call('GET', '/api/stats')).status, 401);
+  const token = await login();
+  const { body } = await call('GET', '/api/stats', null, token);
+  assert.equal(body.days.length, 30);
+  assert.deepEqual([body.days.at(-1).visits, body.days.at(-1).views, body.days[0].views], [2, 4, 0]);
+  assert.equal(body.photos.find(p => p.id === a).views, 3);
+
+  await call('DELETE', `/api/images/${a}`, null, token);
+  assert.equal(await DailyCount.countDocuments({ image: a }), 0);
+});
+
+test('map position can be set, checked and cleared', async () => {
+  const token = await login();
+  const { body } = await call('POST', '/api/upload', form({ title: 'x', lat: '17.36', lng: '78.47' }), token);
+  assert.deepEqual(body.coords, { lat: 17.36, lng: 78.47 });
+  assert.equal((await call('POST', '/api/upload', form({ title: 'x', lat: 'a', lng: '1' }), token)).status, 400);
+  const patch = coords => call('PATCH', `/api/images/${body.id}`, { coords }, token);
+  for (const bad of [{ lat: 91, lng: 0 }, { lat: '17', lng: 78 }, {}, 'x', [1, 2]]) assert.equal((await patch(bad)).status, 400);
+  assert.deepEqual((await patch({ lat: 1, lng: 2, extra: 3 })).body.coords, { lat: 1, lng: 2 });
+  assert.equal((await patch(null)).body.coords, null);
+});
+
+test('CORS_ORIGIN accepts one address or several', () => {
+  assert.equal(corsOrigin(undefined), '*');
+  assert.equal(corsOrigin('https://a.test/'), 'https://a.test');
+  assert.deepEqual(corsOrigin('https://a.test, https://b.test/'), ['https://a.test', 'https://b.test']);
 });

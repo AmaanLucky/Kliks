@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Heart, Link2, Mail, Share2 } from 'lucide-react';
+import { Heart, Link2, Mail, Share2, Smartphone } from 'lucide-react';
 import { usePhotos } from '../context/PhotosContext';
-import { categoryLabel } from '../lib/photo';
+import { categoryLabel, wallpaperUrl } from '../lib/photo';
 
 const cameraLine = (camera) => {
   if (!camera) return '';
@@ -12,9 +12,10 @@ const cameraLine = (camera) => {
 };
 
 const PhotoInfo = ({ photo, as: Heading = 'h2' }) => {
-  const { likes, toggleLike } = usePhotos();
+  const { likes, toggleLike, likeCount } = usePhotos();
   const [message, setMessage] = useState('');
   const liked = likes.includes(photo.id);
+  const count = likeCount(photo);
   const url = `${window.location.origin}/photo/${photo.id}`;
   const camera = cameraLine(photo.camera);
 
@@ -43,15 +44,27 @@ const PhotoInfo = ({ photo, as: Heading = 'h2' }) => {
       <div className="-ml-3 flex flex-wrap items-center sm:ml-0">
         <button type="button" className={action} aria-pressed={liked} onClick={() => toggleLike(photo.id)}>
           <Heart className={`h-5 w-5 ${liked ? 'fill-accent text-accent' : ''}`} /> Like
+          {count > 0 && <span className="tabular-nums opacity-80">{count}</span>}
         </button>
         <button type="button" className={action} onClick={share}>
           {navigator.share ? <Share2 className="h-5 w-5" /> : <Link2 className="h-5 w-5" />} Share
         </button>
+        {photo.ratio < 1 && (
+          <a
+            href={wallpaperUrl(photo.src)}
+            download
+            className={action}
+            aria-label="Download as a phone wallpaper"
+            onClick={() => setMessage('Wallpaper downloading. It is for your own phone; please ask before using it anywhere else.')}
+          >
+            <Smartphone className="h-5 w-5" /> Wallpaper
+          </a>
+        )}
         <Link to="/#contact" state={{ enquiry: photo.title }} className={action}>
           <Mail className="h-5 w-5" /> Ask for a print
         </Link>
       </div>
-      <p role="status" className="w-full break-all text-sm empty:hidden">
+      <p role="status" className="w-full break-words text-sm empty:hidden">
         {message}
       </p>
     </div>

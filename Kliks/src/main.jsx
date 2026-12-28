@@ -11,7 +11,8 @@ import './index.css';
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <HelmetProvider>
-      <BrowserRouter>
+      {/* Transitions off so lib/morph.js can apply a page change at the exact moment it needs. */}
+      <BrowserRouter useTransitions={false}>
         <PhotosProvider>
           <App />
         </PhotosProvider>

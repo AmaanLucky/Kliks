@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { uploadImage } from '../../api/images';
+import { COORDS_ERROR, parseCoords } from '../../lib/coords';
 import { call } from './call';
 
 const EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'avif', 'heic', 'heif'];
@@ -71,6 +72,7 @@ export function useUploadQueue() {
           title: titleFromName(file.name),
           category: '',
           location: '',
+          position: '',
           featured: false,
           status: 'waiting', // waiting | uploading | done | failed
           error: '',
@@ -96,6 +98,12 @@ export function useUploadQueue() {
         result.failed++;
         continue;
       }
+      const coords = parseCoords(item.position);
+      if (coords === undefined) {
+        patch(id, { status: 'failed', error: COORDS_ERROR });
+        result.failed++;
+        continue;
+      }
 
       patch(id, { status: 'uploading', error: '' });
       const form = new FormData();
@@ -103,6 +111,10 @@ export function useUploadQueue() {
       form.append('category', item.category);
       form.append('location', item.location.trim());
       form.append('featured', String(item.featured));
+      if (coords) {
+        form.append('lat', coords.lat);
+        form.append('lng', coords.lng);
+      }
       form.append('image', item.file);
       const data = await call(uploadImage(form, token));
 

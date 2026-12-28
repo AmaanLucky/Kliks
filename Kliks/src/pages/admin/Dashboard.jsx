@@ -9,6 +9,7 @@ import Message from './Message';
 import { DeleteDialog, EditDialog } from './PhotoDialogs';
 import PhotoGrid from './PhotoGrid';
 import ProfilePhoto from './ProfilePhoto';
+import Stats from './Stats';
 import UploadPanel from './UploadPanel';
 import { useSlow } from './useSlow';
 
@@ -116,6 +117,7 @@ export default function Dashboard({ token, queue, onLogout, onSessionEnd }) {
         <>
           <UploadPanel queue={queue} onUpload={upload} />
           <ProfilePhoto token={token} onSaved={() => succeed('Profile photo changed')} onSessionEnd={onSessionEnd} />
+          <Stats token={token} photos={photos} onSessionEnd={onSessionEnd} />
         </>
       )}
 

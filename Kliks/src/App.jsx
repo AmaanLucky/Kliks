@@ -7,6 +7,7 @@ import HomePage from './pages/HomePage';
 import PhotoPage from './pages/PhotoPage';
 import NotFoundPage from './pages/NotFoundPage';
 import { useLocalStorage } from './hooks/useLocalStorage';
+import { trackVisit } from './lib/track';
 
 const AdminPage = lazy(() => import('./pages/AdminPage'));
 
@@ -25,6 +26,10 @@ function App() {
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
   }, [darkMode]);
+
+  useEffect(() => {
+    if (!pathname.startsWith('/admin')) trackVisit();
+  }, [pathname]);
 
   // Depends on the page underneath, so opening and closing a photo keeps the scroll position.
   const lastPath = useRef(null);

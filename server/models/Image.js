@@ -14,6 +14,9 @@ const ImageSchema = new Schema({
   order:     { type: Number, default: 0 }, // highest first
   width:     { type: Number },
   height:    { type: Number },
+  coords: { // where it was taken, for the map
+    type: new Schema({ lat: Number, lng: Number }, { _id: false }),
+  },
   camera: {
     type: new Schema({
       make: String, model: String, aperture: String, shutter: String, iso: String, focalLength: String,

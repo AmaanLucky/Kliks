@@ -15,3 +15,6 @@ exports.login = limiter(15, 10, { skipSuccessfulRequests: true });
 exports.forgotPassword = limiter(60, 5);
 exports.verifyOtp = limiter(15, 10);
 exports.resetPassword = limiter(15, 10);
+// Generous, because a mobile network can put many visitors behind one address.
+exports.like = limiter(10, 150);
+exports.view = limiter(10, 600);

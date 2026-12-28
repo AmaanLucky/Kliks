@@ -2,6 +2,7 @@ const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 const imageRoutes = require('./routes/images');
+const corsOrigin = require('./utils/corsOrigin');
 const { notFound, errorHandler } = require('./middleware/errors');
 
 const app = express();
@@ -12,7 +13,7 @@ app.set('trust proxy', 1);
 
 app.use(helmet()); // also removes x-powered-by
 app.use(cors({
-  origin: process.env.CORS_ORIGIN || '*',
+  origin: corsOrigin(process.env.CORS_ORIGIN),
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
 }));
 app.use(express.json({ limit: '100kb' }));

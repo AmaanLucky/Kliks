@@ -1,11 +1,10 @@
 // Saves the live photo list and profile photo to src/data so they appear instantly,
-// even while the backend is waking up. Also rewrites public/sitemap.xml.
+// even while the backend is waking up. pages.mjs makes the link previews and sitemap from this list.
 // Runs before each Render build, or by hand: npm run snapshot
 import { writeFile } from 'node:fs/promises';
 import { imageUrl } from '../src/lib/photo.js';
 
 const API = process.env.VITE_API_URL || 'https://kliks-backend.onrender.com';
-const SITE = 'https://kliks.onrender.com';
 
 if (process.argv.includes('--on-render') && !process.env.RENDER) process.exit(0);
 
@@ -48,13 +47,6 @@ try {
     await writeFile(new URL('../src/data/profile.json', import.meta.url), `${JSON.stringify({ src: profile.src })}\n`);
   }
 
-  const urls = ['/', ...photos.map((p) => `/photo/${p.id}`)];
-  await writeFile(
-    new URL('../public/sitemap.xml', import.meta.url),
-    `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls
-      .map((u) => `  <url><loc>${SITE}${u}</loc></url>`)
-      .join('\n')}\n</urlset>\n`,
-  );
   console.log(`Snapshot saved: ${photos.length} photos`);
 } catch (err) {
   console.warn(`Snapshot skipped, keeping the previous one: ${err.message}`);

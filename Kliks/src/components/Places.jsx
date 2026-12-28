@@ -1,14 +1,43 @@
-import { useMemo, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Suspense, lazy, useMemo, useRef, useState } from 'react';
 import { usePhotos } from '../context/PhotosContext';
-import { imageUrl } from '../lib/photo';
+import { useNearby } from '../hooks/useNearby';
+import { useOpenPhoto } from '../hooks/useOpenPhoto';
+import PhotoLink from './PhotoLink';
 import Reveal from './Reveal';
+
+const PlacesMap = lazy(() => import('./PlacesMap'));
+
+/** Holds the map's space and loads it, with its tiles, only when the visitor gets near. */
+const MapSlot = ({ places, ...props }) => {
+  const ref = useRef(null);
+  const near = useNearby(ref);
+  return (
+    <div ref={ref} className="mt-10 h-[min(70vh,26rem)] rounded-md bg-navy-deep sm:h-[min(70vh,36rem)]">
+      {near && places.length > 0 && (
+        <Suspense fallback={null}>
+          <PlacesMap places={places} {...props} />
+        </Suspense>
+      )}
+    </div>
+  );
+};
 
 const Places = () => {
   const { photos } = usePhotos();
-  const location = useLocation();
+  const openPhoto = useOpenPhoto();
   const located = useMemo(() => photos.filter((p) => p.location), [photos]);
   const [activeId, setActiveId] = useState(null);
+
+  // One entry per named place that has a map position.
+  const mapped = useMemo(() => {
+    const map = new Map();
+    located.filter((p) => p.position).forEach((photo) => {
+      const place = map.get(photo.location);
+      if (place) place.photos.push(photo);
+      else map.set(photo.location, { name: photo.location, latLng: [photo.position.lat, photo.position.lng], photos: [photo] });
+    });
+    return [...map.values()];
+  }, [located]);
 
   // 'Marine Lines, Mumbai' is listed as Marine Lines under Mumbai; repeat visits share one entry.
   const regions = useMemo(() => {
@@ -25,56 +54,40 @@ const Places = () => {
   }, [located]);
 
   if (!located.length) return null;
-  const active = located.find((p) => p.id === activeId) ?? located.find((p) => p.featured) ?? located[0];
 
   return (
     <section id="places" className="py-20 lg:py-28">
-      <div className="shell grid gap-12 lg:grid-cols-[1fr_minmax(0,24rem)] lg:gap-20">
-        <div>
-          <Reveal>
-            <h2 className="section-title">Where they were taken</h2>
-            <p className="mt-4 max-w-lg text-lg text-muted">Pick a place to see the photo from there.</p>
-          </Reveal>
-          <dl className="mt-10 border-b border-line">
-            {regions.map(([region, items]) => (
-              <div key={region} className="grid gap-x-8 gap-y-1 border-t border-line py-5 sm:grid-cols-[11rem_1fr]">
-                <dt className="py-1.5 font-display text-2xl leading-snug">{region}</dt>
-                <dd className="flex flex-wrap gap-x-6">
-                  {items.map(([place, [photo, ...others]]) => (
-                    <Link
-                      key={photo.id}
-                      to={`/photo/${photo.id}`}
-                      state={{ background: location, list: [photo, ...others].map((p) => p.id) }}
-                      aria-label={others.length ? `${place}: ${others.length + 1} photos` : `${place}: ${photo.title}`}
-                      onMouseEnter={() => setActiveId(photo.id)}
-                      onFocus={() => setActiveId(photo.id)}
-                      className={`inline-flex min-h-[44px] items-center underline decoration-line underline-offset-4 transition-colors hover:text-ink hover:decoration-accent hover:decoration-2 ${
-                        active.id === photo.id ? 'text-ink lg:decoration-accent lg:decoration-2' : 'text-muted'
-                      }`}
-                    >
-                      {place}
-                      {others.length > 0 && <span className="ml-1.5 text-sm tabular-nums">({others.length + 1})</span>}
-                    </Link>
-                  ))}
-                </dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-
-        <figure aria-hidden="true" className="sticky top-24 hidden self-start lg:block">
-          <img
-            key={active.id}
-            src={imageUrl(active.src, 'w-800,q-75')}
-            alt=""
-            loading="lazy"
-            className="aspect-[4/5] w-full rounded-md bg-surface object-cover animate-photo"
-          />
-          <figcaption className="mt-3">
-            <span className="block font-display text-xl">{active.title}</span>
-            <span className="text-sm text-muted">{active.location}</span>
-          </figcaption>
-        </figure>
+      <div className="shell">
+        <Reveal>
+          <h2 className="section-title">Where they were taken</h2>
+          <p className="mt-4 max-w-lg text-lg text-muted">Tap a photo on the map, or pick a place from the list below it.</p>
+        </Reveal>
+        <MapSlot places={mapped} activeId={activeId} onOpen={(photos, element) => openPhoto(photos[0], photos.map((p) => p.id), element)} />
+        <dl className="mt-8 border-b border-line">
+          {regions.map(([region, items]) => (
+            <div key={region} className="grid gap-x-8 gap-y-1 border-t border-line py-5 sm:grid-cols-[13rem_1fr]">
+              <dt className="py-1.5 font-display text-2xl leading-snug">{region}</dt>
+              <dd className="flex flex-wrap gap-x-6">
+                {items.map(([place, [photo, ...others]]) => (
+                  <PhotoLink
+                    key={photo.id}
+                    photo={photo}
+                    list={[photo, ...others].map((p) => p.id)}
+                    aria-label={others.length ? `${place}: ${others.length + 1} photos` : `${place}: ${photo.title}`}
+                    onMouseEnter={() => setActiveId(photo.id)}
+                    onMouseLeave={() => setActiveId(null)}
+                    onFocus={() => setActiveId(photo.id)}
+                    onBlur={() => setActiveId(null)}
+                    className="inline-flex min-h-[44px] items-center text-muted underline decoration-line underline-offset-4 transition-colors hover:text-ink hover:decoration-accent hover:decoration-2"
+                  >
+                    {place}
+                    {others.length > 0 && <span className="ml-1.5 text-sm tabular-nums">({others.length + 1})</span>}
+                  </PhotoLink>
+                ))}
+              </dd>
+            </div>
+          ))}
+        </dl>
       </div>
     </section>
   );

@@ -18,5 +18,19 @@ export function useLocalStorage(key, initialValue) {
     }
   }, [key, value]);
 
+  // Keeps other open tabs of the site in step.
+  useEffect(() => {
+    const onStorage = (e) => {
+      if (e.key !== key || e.newValue === null) return;
+      try {
+        setValue(JSON.parse(e.newValue));
+      } catch {
+        // Not ours; keep what we have.
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [key]);
+
   return [value, useCallback((next) => setValue(next), [])];
 }

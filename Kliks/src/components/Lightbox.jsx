@@ -3,7 +3,9 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { Helmet } from 'react-helmet-async';
 import { usePhotos } from '../context/PhotosContext';
+import { shrinkInto } from '../lib/morph';
 import { blurUrl, imageUrl, srcSet } from '../lib/photo';
+import { useViewCount } from '../lib/track';
 import PhotoInfo from './PhotoInfo';
 
 const WIDTHS = [900, 1600, 2400];
@@ -16,6 +18,7 @@ const Lightbox = () => {
   const { state } = useLocation();
   const dialogRef = useRef(null);
   const touch = useRef(null);
+  const closing = useRef(false);
 
   // Step through the set the photo was opened from, else the filtered gallery, else everything.
   const opened = state?.list && photos.filter((p) => state.list.includes(p.id));
@@ -25,8 +28,18 @@ const Lightbox = () => {
   const previous = list[index - 1];
   const next = list[index + 1];
 
-  const close = () => navigate(-1);
-  const go = (target) => target && navigate(`/photo/${target.id}`, { replace: true, state });
+  useViewCount(photo?.id);
+
+  // Set when the photo grew out of its thumbnail, so it needs no entrance of its own.
+  const thumb = state?.thumb;
+
+  const close = () => {
+    if (closing.current) return; // a second step back would leave the page
+    closing.current = true;
+    shrinkInto(id, () => navigate(-1));
+  };
+  const go = (target) =>
+    target && !closing.current && navigate(`/photo/${target.id}`, { replace: true, state: { ...state, thumb: null } });
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -71,7 +84,7 @@ const Lightbox = () => {
         e.preventDefault();
         close();
       }}
-      className="on-photo m-0 h-[100dvh] max-h-none w-screen max-w-none bg-black text-white animate-lightbox"
+      className={`on-photo m-0 h-[100dvh] max-h-none w-screen max-w-none bg-black text-white ${thumb ? '' : 'animate-lightbox'}`}
     >
       <Helmet>
         <title>{`${photo.title} | Kliks`}</title>
@@ -94,9 +107,10 @@ const Lightbox = () => {
             style={{
               aspectRatio: photo.ratio,
               width: `min(100%, calc((100dvh - 9rem) * ${photo.ratio}))`,
-              backgroundImage: `url("${blurUrl(photo)}")`,
+              backgroundImage: [thumb, blurUrl(photo)].filter(Boolean).map((url) => `url("${url}")`).join(', '),
+              viewTransitionName: 'photo',
             }}
-            className="absolute inset-0 m-auto max-h-full bg-cover object-contain animate-photo"
+            className={`absolute inset-0 m-auto max-h-full bg-cover object-contain ${thumb ? '' : 'animate-photo'}`}
           />
 
           <p className="absolute left-4 top-4 rounded-full bg-black/55 px-3 py-1.5 text-sm tabular-nums" aria-live="polite">

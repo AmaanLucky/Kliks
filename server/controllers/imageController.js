@@ -1,6 +1,10 @@
 const multer = require('multer');
 const Image = require('../models/Image');
+const Like = require('../models/Like');
+const DailyCount = require('../models/DailyCount');
 const imagekit = require('../utils/imagekit');
+const isId = require('../utils/isId');
+const rebuildSite = require('../utils/rebuildSite');
 const { readCamera, readSize } = require('../utils/imageFile');
 const { storeImage } = require('../utils/storeImage');
 
@@ -17,9 +21,7 @@ const PAGE_SIZE = 20;
 const MAX_PAGE_SIZE = 100;
 const MAX_TEXT = 200;
 
-const isId = value => typeof value === 'string' && /^[0-9a-f]{24}$/i.test(value);
-
-const toJson = doc => ({
+const toJson = (doc, likes = 0) => ({
   id:        doc._id,
   src:       doc.imageUrl,
   title:     doc.title,
@@ -31,6 +33,8 @@ const toJson = doc => ({
   width:     doc.width ?? null,
   height:    doc.height ?? null,
   camera:    doc.camera ?? null,
+  coords:    doc.coords ?? null,
+  likes,
 });
 
 // Check the editable fields that are present. Returns { fields } or { error }.
@@ -52,6 +56,13 @@ const readFields = body => {
     if (typeof body.featured !== 'boolean') return { error: 'Featured must be true or false' };
     fields.featured = body.featured;
   }
+  if (body.coords !== undefined) { // null clears it
+    const { lat, lng } = body.coords ?? {};
+    if (body.coords !== null && !(Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && typeof lat === 'number' && typeof lng === 'number')) {
+      return { error: 'Map position must be a latitude and longitude' };
+    }
+    fields.coords = body.coords && { lat, lng };
+  }
   if ((fields.title || '').length > MAX_TEXT || (fields.location || '').length > MAX_TEXT) {
     return { error: `Title and location can be up to ${MAX_TEXT} characters` };
   }
@@ -63,29 +74,31 @@ exports.getImages = async (req, res) => {
   const page = Math.min(1e6, Math.max(1, parseInt(req.query.page) || 1));
   const limit = Math.min(MAX_PAGE_SIZE, Math.max(1, parseInt(req.query.limit) || PAGE_SIZE));
 
-  const [images, total] = await Promise.all([
+  const [images, total, likes] = await Promise.all([
     Image.find().sort({ order: -1, createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean(),
     Image.countDocuments(),
+    Like.countByImage(),
   ]);
 
-  res.json({ images: images.map(toJson), total, page, pages: Math.ceil(total / limit) });
+  res.json({ images: images.map(doc => toJson(doc, likes.get(String(doc._id)))), total, page, pages: Math.ceil(total / limit) });
 };
 
 // GET /api/images/:id
 exports.getImage = async (req, res) => {
   const doc = isId(req.params.id) && await Image.findById(req.params.id).lean();
   if (!doc) return res.status(404).json({ error: 'Image not found' });
-  res.json(toJson(doc));
+  res.json(toJson(doc, await Like.countDocuments({ image: doc._id })));
 };
 
 // POST /api/upload  (requires auth + multer middleware)
 exports.uploadImage = async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'No file provided' });
 
-  const { title = '', category = '', location = '', featured = 'false' } = req.body;
+  const { title = '', category = '', location = '', featured = 'false', lat, lng } = req.body;
   const { fields, error } = readFields({
     title, category, location,
     featured: { true: true, false: false, '': false }[featured] ?? null,
+    coords: lat && lng ? { lat: Number(lat), lng: Number(lng) } : null,
   });
   if (error) return res.status(400).json({ error });
 
@@ -104,6 +117,7 @@ exports.uploadImage = async (req, res) => {
     camera:   readCamera(stored.metadata),
   });
 
+  rebuildSite();
   res.status(201).json(toJson(doc));
 };
 
@@ -115,7 +129,8 @@ exports.updateImage = async (req, res) => {
 
   const doc = isId(req.params.id) && await Image.findByIdAndUpdate(req.params.id, { $set: fields }, { new: true }).lean();
   if (!doc) return res.status(404).json({ error: 'Image not found' });
-  res.json(toJson(doc));
+  rebuildSite();
+  res.json(toJson(doc, await Like.countDocuments({ image: doc._id })));
 };
 
 // PUT /api/images/order  (requires auth) — ids is the full list in display order
@@ -134,6 +149,7 @@ exports.reorderImages = async (req, res) => {
   await Image.bulkWrite(ids.map((id, i) => ({
     updateOne: { filter: { _id: id }, update: { $set: { order: ids.length - i } } },
   })));
+  rebuildSite();
   res.json({ message: 'Order saved' });
 };
 
@@ -151,5 +167,7 @@ exports.deleteImage = async (req, res) => {
   }
 
   await doc.deleteOne();
+  await Promise.all([Like.deleteMany({ image: doc._id }), DailyCount.deleteMany({ image: doc._id })]);
+  rebuildSite();
   res.json({ message: 'Deleted successfully' });
 };

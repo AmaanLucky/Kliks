@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { deleteImage, updateImage } from '../../api/images';
+import { COORDS_ERROR, formatCoords, parseCoords } from '../../lib/coords';
 import { imageUrl } from '../../lib/photo';
 import { call } from './call';
 import Message from './Message';
@@ -49,6 +50,7 @@ export function EditDialog({ photo, token, onClose, onSaved, onSessionEnd }) {
     title: photo.title,
     category: photo.category,
     location: photo.location,
+    position: formatCoords(photo.coords),
     featured: photo.featured,
   });
   const [saving, setSaving] = useState(false);
@@ -56,8 +58,11 @@ export function EditDialog({ photo, token, onClose, onSaved, onSessionEnd }) {
 
   const save = async (e) => {
     e.preventDefault();
-    const changes = { ...values, title: values.title.trim(), location: values.location.trim() };
+    const { position, ...rest } = values;
+    const coords = parseCoords(position);
+    const changes = { ...rest, title: values.title.trim(), location: values.location.trim(), coords };
     if (!changes.title) return setError('Add a title.');
+    if (coords === undefined) return setError(COORDS_ERROR);
     setSaving(true);
     setError('');
     const data = await call(updateImage(photo.id, changes, token));

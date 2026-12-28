@@ -1,5 +1,6 @@
 const Profile = require('../models/Profile');
 const imagekit = require('../utils/imagekit');
+const rebuildSite = require('../utils/rebuildSite');
 const { storeImage } = require('../utils/storeImage');
 
 // GET /api/profile — src is null until a photo has been uploaded
@@ -26,5 +27,6 @@ exports.updateProfile = async (req, res) => {
       console.error('ImageKit delete failed:', err.message);
     }
   }
+  rebuildSite();
   res.json({ src: stored.url });
 };
