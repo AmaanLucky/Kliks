@@ -1,0 +1,372 @@
+// Runs against a throwaway in-memory MongoDB. ImageKit and email are stubbed.
+// The first run downloads a MongoDB binary; set MONGOMS_SYSTEM_BINARY to use an installed mongod.
+Object.assign(process.env, {
+  JWT_SECRET: 'test-secret-test-secret-test-secret',
+  ADMIN_USERNAME: 'owner',
+  ADMIN_PASSWORD: 'seed-password',
+  ADMIN_EMAIL: 'owner@example.test',
+  RESEND_API_KEY: 'test',
+  IMAGEKIT_PUBLIC_KEY: 'test',
+  IMAGEKIT_PRIVATE_KEY: 'test',
+  IMAGEKIT_URL_ENDPOINT: 'https://images.example.test',
+  CORS_ORIGIN: 'https://site.example.test',
+  RENDER: 'true', // lets each test use its own client IP
+});
+const { test, before, after, beforeEach } = require('node:test');
+const assert = require('node:assert/strict');
+const jwt = require('jsonwebtoken');
+const mongoose = require('mongoose');
+const { MongoMemoryServer } = require('mongodb-memory-server-core');
+
+const imagekit = require('../utils/imagekit');
+const mailer = require('../utils/mailer');
+const setupAdmin = require('../utils/setupAdmin');
+const Admin = require('../models/Admin');
+const Image = require('../models/Image');
+const Session = require('../models/Session');
+const app = require('../app');
+
+const PASSWORD = 'old plain password';
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, ...Array(20).fill(0)]);
+const quiet = console.error;
+let mongo, server, base, ip, emails, uploads, ikExtra, ipCount = 0;
+
+before(async () => {
+  mongo = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+  await mongoose.connect(mongo.getUri());
+  await Promise.all([Admin.init(), Session.init()]);
+  server = app.listen(0);
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(async () => {
+  console.error = quiet;
+  server?.close();
+  await mongoose.disconnect();
+  await mongo?.stop();
+});
+
+beforeEach(async () => {
+  console.error = () => {};
+  ip = `10.0.0.${++ipCount}`;
+  emails = [];
+  uploads = [];
+  ikExtra = {};
+  mailer.sendMail = async mail => { emails.push(mail); };
+  imagekit.upload = async options => {
+    uploads.push(options);
+    return { url: `https://images.example.test/${options.fileName}`, fileId: 'file1', width: 4000, height: 3000, ...ikExtra };
+  };
+  imagekit.deleteFile = async () => {};
+  await Promise.all([Admin.deleteMany(), Image.deleteMany(), Session.deleteMany()]);
+  // the shape the live database has today
+  await Admin.collection.insertOne({ username: 'owner', password: PASSWORD });
+  await setupAdmin();
+});
+
+const call = async (method, path, body, token) => {
+  const headers = { 'CF-Connecting-IP': ip };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (body && !(body instanceof FormData)) {
+    headers['Content-Type'] = 'application/json';
+    if (typeof body !== 'string') body = JSON.stringify(body);
+  }
+  const res = await fetch(base + path, { method, headers, body });
+  return { status: res.status, headers: res.headers, body: await res.json() };
+};
+const login = async (password = PASSWORD) => (await call('POST', '/api/auth/login', { username: 'owner', password })).body.token;
+const otpFrom = mail => mail.html.match(/\b\d{6}\b/)[0];
+const requestOtp = async () => {
+  const res = await call('POST', '/api/auth/forgot-password');
+  assert.equal(res.status, 200);
+  return otpFrom(emails.at(-1));
+};
+const wrongOtp = otp => (otp === '123456' ? '654321' : '123456');
+const form = (fields, file = JPEG, name = 'photo.jpg', type = 'image/jpeg') => {
+  const data = new FormData();
+  if (file) data.append('image', new Blob([file], { type }), name);
+  for (const [key, value] of Object.entries(fields)) data.append(key, value);
+  return data;
+};
+const addOld = (title, createdAt) =>
+  Image.collection.insertOne({ title, imageUrl: `https://x.test/${title}`, fileId: '', createdAt: new Date(createdAt) })
+    .then(r => String(r.insertedId));
+const titles = async () => (await call('GET', '/api/images')).body.images.map(i => i.title);
+
+test('an existing plaintext password is hashed once and keeps working', async () => {
+  const stored = (await Admin.findOne()).password;
+  assert.match(stored, /^\$2[aby]\$12\$/);
+  await setupAdmin();
+  assert.equal((await Admin.findOne()).password, stored);
+  const token = await login();
+  const { exp, iat } = jwt.decode(token);
+  assert.equal(exp - iat, 2 * 60 * 60);
+  assert.equal(await login('wrong'), undefined);
+  assert.equal(await login(stored), undefined);
+});
+
+test('a new admin is seeded with a hashed password', async () => {
+  await Admin.deleteMany();
+  await setupAdmin();
+  assert.match((await Admin.findOne()).password, /^\$2/);
+  assert.ok(await login('seed-password'));
+});
+
+test('odd input gets a 4xx JSON error and never stops the server', async () => {
+  const bad = [
+    ['/api/auth/login', { username: { $foo: 1 }, password: 'x' }],
+    ['/api/auth/login', { username: { $ne: null }, password: { $ne: null } }],
+    ['/api/auth/login', []],
+    ['/api/auth/login', '{broken'],
+    ['/api/auth/verify-otp', { otp: { $ne: 1 } }],
+    ['/api/auth/reset-password', { resetToken: {}, newPassword: [] }],
+  ];
+  for (const [path, body] of bad) {
+    const res = await call('POST', path, body);
+    assert.equal(res.status, 400, JSON.stringify(body));
+    assert.equal(typeof res.body.error, 'string');
+  }
+  const unknown = await call('GET', '/api/nope');
+  assert.deepEqual([unknown.status, unknown.body], [404, { error: 'Not found' }]);
+  const huge = await call('POST', '/api/auth/login', { username: 'a'.repeat(200 * 1024), password: 'x' });
+  assert.equal(huge.status, 413);
+  assert.equal((await call('GET', '/health')).status, 200);
+});
+
+test('internal errors are not shown to the client', async t => {
+  t.mock.method(Image, 'countDocuments', async () => { throw new Error('secret detail'); });
+  const res = await call('GET', '/api/images');
+  assert.equal(res.status, 500);
+  assert.doesNotMatch(JSON.stringify(res.body), /secret detail/);
+});
+
+test('login is rate limited per client IP, ignoring a spoofed X-Forwarded-For', async () => {
+  const attempt = n => fetch(`${base}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': ip, 'X-Forwarded-For': `1.2.3.${n}` },
+    body: JSON.stringify({ username: 'nobody', password: 'x' }),
+  });
+  for (let n = 0; n < 10; n++) assert.equal((await attempt(n)).status, 401);
+  const blocked = await attempt(11);
+  assert.equal(blocked.status, 429);
+  assert.equal(typeof (await blocked.json()).error, 'string');
+  ip = '10.9.9.9';
+  assert.equal((await attempt(12)).status, 401);
+});
+
+test('password reset works once, ends old sessions and explains why', async () => {
+  const oldToken = await login();
+  await new Promise(resolve => setTimeout(resolve, 1100)); // token times are whole seconds
+  const otp = await requestOtp();
+  assert.doesNotMatch(JSON.stringify(await Admin.findOne().lean()), new RegExp(`\\b${otp}\\b`));
+
+  const { resetToken } = (await call('POST', '/api/auth/verify-otp', { otp })).body;
+  assert.ok(resetToken);
+  assert.equal((await call('POST', '/api/auth/verify-otp', { otp })).status, 400);
+
+  const reset = newPassword => call('POST', '/api/auth/reset-password', { resetToken, newPassword });
+  assert.match((await reset('ninechars')).body.error, /at least 10/);
+  assert.equal((await reset('x'.repeat(73))).status, 400);
+  assert.equal((await call('DELETE', '/api/images/x', null, resetToken)).status, 401);
+  assert.equal((await reset('a brand new password')).status, 200);
+  assert.equal((await reset('another new password')).status, 400);
+
+  const expired = await call('DELETE', '/api/images/x', null, oldToken);
+  assert.equal(expired.status, 401);
+  assert.match(expired.body.error, /Password changed/);
+  assert.equal(await login(), undefined);
+  const token = await login('a brand new password');
+  assert.equal((await call('DELETE', '/api/images/x', null, token)).status, 404);
+});
+
+test('five wrong OTPs from different addresses, sent together, kill the code', async () => {
+  const otp = await requestOtp();
+  const guesses = await Promise.all(Array.from({ length: 5 }, (_, n) => fetch(`${base}/api/auth/verify-otp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': `10.1.1.${n}` },
+    body: JSON.stringify({ otp: wrongOtp(otp) }),
+  })));
+  assert.ok(guesses.every(res => res.status === 400));
+  assert.equal((await call('POST', '/api/auth/verify-otp', { otp })).status, 400);
+});
+
+test('OTP expiry, cooldown, daily cap and failed email', async () => {
+  let otp = await requestOtp();
+  assert.equal((await call('POST', '/api/auth/forgot-password')).status, 429);
+  assert.equal(emails.length, 1);
+
+  await Admin.updateOne({}, { 'reset.expiresAt': new Date(Date.now() - 1) });
+  assert.equal((await call('POST', '/api/auth/verify-otp', { otp })).status, 400);
+
+  await Admin.updateOne({}, { 'reset.sentAt': new Date(0), 'reset.sentToday': 10 });
+  assert.equal((await call('POST', '/api/auth/forgot-password')).status, 429);
+
+  await Admin.updateOne({}, { 'reset.dayStart': new Date(0) });
+  mailer.sendMail = async () => { throw new Error('mail down'); };
+  assert.equal((await call('POST', '/api/auth/forgot-password')).status, 500);
+  mailer.sendMail = async mail => { emails.push(mail); };
+  otp = await requestOtp(); // no cooldown after a failed send
+  assert.equal((await call('POST', '/api/auth/verify-otp', { otp })).status, 200);
+});
+
+test('logout ends the session; other algorithms are refused; sessions expire', async () => {
+  const token = await login();
+  await call('POST', '/api/auth/logout', { token });
+  assert.equal((await call('DELETE', '/api/images/x', null, token)).status, 401);
+
+  const claims = jwt.decode(await login());
+  const hs512 = jwt.sign(claims, process.env.JWT_SECRET, { algorithm: 'HS512' });
+  assert.equal((await call('DELETE', '/api/images/x', null, hs512)).status, 401);
+
+  const ttl = (await Session.collection.indexes()).find(index => index.key.createdAt);
+  assert.equal(ttl.expireAfterSeconds, 7 * 24 * 60 * 60);
+});
+
+test('old photos return null / default for the new fields', async () => {
+  const id = await addOld('old', '2024-01-01');
+  const expected = {
+    id, src: 'https://x.test/old', title: 'old', createdAt: '2024-01-01T00:00:00.000Z',
+    category: null, location: null, featured: null, order: 0, width: null, height: null, camera: null,
+  };
+  assert.deepEqual((await call('GET', `/api/images/${id}`)).body, expected);
+  assert.deepEqual((await call('GET', '/api/images')).body, { images: [expected], total: 1, page: 1, pages: 1 });
+
+  const token = await login();
+  const patched = await call('PATCH', `/api/images/${id}`, { category: '', location: '', featured: false }, token);
+  assert.deepEqual(patched.body, { ...expected, category: '', location: '', featured: false });
+  assert.deepEqual((await call('GET', `/api/images/${id}`)).body, patched.body);
+});
+
+test('unknown and malformed ids give 404', async () => {
+  const token = await login();
+  for (const id of ['nope', 'twelve chars', '507f1f77bcf86cd799439011']) {
+    const path = `/api/images/${encodeURIComponent(id)}`;
+    assert.equal((await call('GET', path)).status, 404);
+    assert.equal((await call('PATCH', path, { title: 'x' }, token)).status, 404);
+    assert.equal((await call('DELETE', path, null, token)).status, 404);
+  }
+});
+
+test('paging', async () => {
+  for (let n = 1; n <= 25; n++) await addOld(`p${n}`, Date.UTC(2024, 0, n));
+  const get = async query => (await call('GET', `/api/images${query}`)).body;
+  const first = await get('');
+  assert.deepEqual([first.images.length, first.images[0].title, first.total, first.pages], [20, 'p25', 25, 2]);
+  assert.equal((await get('?page=2')).images.length, 5);
+  assert.equal((await get('?limit=1000')).images.length, 25);
+  assert.deepEqual((await get('?limit=10&page=3')).images.map(i => i.title), ['p5', 'p4', 'p3', 'p2', 'p1']);
+  for (const query of ['?limit=-5', '?page=abc', '?page[a]=1', '?page=99999999999999999999999']) {
+    assert.ok(Array.isArray((await get(query)).images), query);
+  }
+});
+
+test('upload stores size and camera, never GPS', async () => {
+  ikExtra = { metadata: { exif: {
+    image: { Make: 'OnePlus', Model: 'CPH2447', Orientation: 6 },
+    exif: { FNumber: 1.8, ExposureTime: 0.004, ISO: 100, FocalLength: 5.59, ExifImageWidth: 4000, ExifImageHeight: 3000 },
+    gps: { GPSLatitude: [17, 23, 1], GPSLongitude: [78, 28, 1] },
+  } } };
+  const token = await login();
+  const res = await call('POST', '/api/upload',
+    form({ title: ' Tracks ', category: 'railways', location: 'Hyderabad', featured: 'true' }, JPEG, '../my photo?.php'), token);
+  assert.equal(res.status, 201);
+  const { id, src, createdAt, ...rest } = res.body;
+  assert.deepEqual(rest, {
+    title: 'Tracks', category: 'railways', location: 'Hyderabad', featured: true, order: 1, width: 3000, height: 4000,
+    camera: { make: 'OnePlus', model: 'CPH2447', aperture: 'f/1.8', shutter: '1/250s', iso: '100', focalLength: '5.6mm' },
+  });
+  assert.match(uploads[0].fileName, /^\d+_[A-Za-z0-9_-]+\.jpg$/);
+  assert.deepEqual(uploads[0].responseFields, ['metadata']);
+  assert.doesNotMatch(JSON.stringify(await Image.findById(id).lean()), /gps/i);
+});
+
+test('upload with only a title stores explicit empty values', async () => {
+  const res = await call('POST', '/api/upload', form({ title: 'Plain' }), await login());
+  const { category, location, featured, camera } = res.body;
+  assert.deepEqual([category, location, featured, camera], ['', '', false, null]);
+  const stored = await Image.findById(res.body.id).lean();
+  assert.deepEqual([stored.category, stored.location, stored.featured], ['', '', false]);
+});
+
+test('upload refuses anything that is not a real, small enough image', async () => {
+  const token = await login();
+  const post = (data, auth = token) => call('POST', '/api/upload', data, auth);
+  assert.equal((await post(form({ title: 'x' }), null)).status, 401);
+  assert.equal((await post(form({ title: 'x' }, null))).status, 400);
+  assert.equal((await post(form({ title: ' ' }))).status, 400);
+  assert.equal((await post(form({ title: 'x', category: 'cats' }))).status, 400);
+  assert.equal((await post(form({ title: 'x', featured: 'maybe' }))).status, 400);
+  assert.equal((await post(form({ title: 'x' }, Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>')))).status, 400);
+  const two = form({ title: 'x' });
+  two.append('image', new Blob([JPEG]), 'b.jpg');
+  assert.equal((await post(two)).status, 400);
+  const big = await post(form({ title: 'x' }, Buffer.concat([JPEG, Buffer.alloc(25 * 1024 * 1024)])));
+  assert.equal(big.status, 413);
+  assert.match(big.body.error, /25 MB/);
+  assert.equal(uploads.length, 0);
+
+  imagekit.upload = async () => { throw new Error('down'); };
+  assert.equal((await post(form({ title: 'x' }))).status, 502);
+  assert.equal(await Image.countDocuments(), 0);
+});
+
+test('png, webp, avif and heic are recognised', () => {
+  const { detectType } = require('../utils/imageFile');
+  const ftyp = brands => Buffer.concat([Buffer.from([0, 0, 0, 8 + brands.length]), Buffer.from(`ftyp${brands}`)]);
+  assert.equal(detectType(Buffer.from('89504e470d0a1a0a0000000d', 'hex')), 'png');
+  assert.equal(detectType(Buffer.from('RIFF0000WEBPVP8 ')), 'webp');
+  assert.equal(detectType(ftyp('avif0000avif')), 'avif');
+  assert.equal(detectType(ftyp('mif10000mif1avif')), 'avif');
+  assert.equal(detectType(ftyp('heic0000mif1heic')), 'heic');
+  assert.equal(detectType(ftyp('isom0000isom')), null);
+});
+
+test('PATCH checks its input and needs login', async () => {
+  const id = await addOld('a', '2024-01-01');
+  const token = await login();
+  const patch = (body, auth = token) => call('PATCH', `/api/images/${id}`, body, auth);
+  assert.equal((await patch({ title: 'b' }, null)).status, 401);
+  for (const body of [{}, { title: '' }, { title: { a: 1 } }, { category: 'cats' }, { featured: 'true' }, { location: 5 }, { order: 9 }, { location: 'x'.repeat(201) }]) {
+    assert.equal((await patch(body)).status, 400, JSON.stringify(body));
+  }
+  assert.equal((await patch({ title: ' b ', imageUrl: 'evil' })).body.title, 'b');
+  assert.equal((await Image.findById(id)).imageUrl, 'https://x.test/a');
+});
+
+test('reorder, then a new upload still comes first', async () => {
+  const [a, b, c] = [await addOld('a', '2024-01-01'), await addOld('b', '2024-01-02'), await addOld('c', '2024-01-03')];
+  const token = await login();
+  await call('POST', '/api/upload', form({ title: 'd' }), token);
+  assert.deepEqual(await titles(), ['d', 'c', 'b', 'a']);
+  const d = String((await Image.findOne({ title: 'd' }))._id);
+
+  const put = (ids, auth = token) => call('PUT', '/api/images/order', { ids }, auth);
+  assert.equal((await put([a, b, c, d], null)).status, 401);
+  assert.equal((await put([a, b])).status, 400);
+  assert.equal((await put([a, a, b, c])).status, 400);
+  assert.equal((await put(['x'])).status, 400);
+  assert.equal((await put('x')).status, 400);
+  assert.deepEqual(await titles(), ['d', 'c', 'b', 'a']);
+
+  const saved = await put([b, d, a, c]);
+  assert.equal(saved.status, 200);
+  assert.equal(typeof saved.body.message, 'string');
+  assert.deepEqual(await titles(), ['b', 'd', 'a', 'c']);
+
+  await call('POST', '/api/upload', form({ title: 'e' }), token);
+  assert.deepEqual(await titles(), ['e', 'b', 'd', 'a', 'c']);
+  assert.equal((await call('DELETE', `/api/images/${d}`, null, token)).status, 200);
+  assert.deepEqual(await titles(), ['e', 'b', 'a', 'c']);
+});
+
+test('headers and CORS preflight', async () => {
+  const res = await fetch(`${base}/api/images/x`, {
+    method: 'OPTIONS',
+    headers: { Origin: 'https://site.example.test', 'Access-Control-Request-Method': 'PATCH', 'Access-Control-Request-Headers': 'authorization,content-type' },
+  });
+  assert.equal(res.headers.get('access-control-allow-origin'), 'https://site.example.test');
+  assert.match(res.headers.get('access-control-allow-methods'), /PUT,PATCH,DELETE/);
+  const { headers } = await call('GET', '/health');
+  assert.equal(headers.get('x-powered-by'), null);
+  assert.equal(headers.get('x-content-type-options'), 'nosniff');
+});

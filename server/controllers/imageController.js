@@ -1,178 +1,157 @@
-const jwt = require('jsonwebtoken');
 const multer = require('multer');
 const Image = require('../models/Image');
-const Admin = require('../models/Admin');
-const Session = require('../models/Session');
 const imagekit = require('../utils/imagekit');
-const mailer = require('../utils/mailer');
+const { detectType, safeFileName, readCamera, readSize } = require('../utils/imageFile');
 
-const upload = multer({ storage: multer.memoryStorage() });
-exports.upload = upload.single('image');
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 25 * 1024 * 1024, files: 1, fields: 10, fieldSize: 10 * 1024 },
+});
+exports.upload = (req, res, next) => upload.single('image')(req, res, err => {
+  if (err && !(err instanceof multer.MulterError)) err.status = 400; // broken multipart body
+  next(err);
+});
 
 const PAGE_SIZE = 20;
+const MAX_PAGE_SIZE = 100;
+const MAX_TEXT = 200;
 
-const otpStore = new Map();
-const generateOtp = () => String(Math.floor(100000 + Math.random() * 900000));
+const isId = value => typeof value === 'string' && /^[0-9a-f]{24}$/i.test(value);
 
-// POST /api/auth/login
-exports.login = async (req, res) => {
-  const { username, password } = req.body;
-  const admin = await Admin.findOne({ username });
-  if (!admin || admin.password !== password) {
-    return res.status(401).json({ error: 'Invalid credentials' });
+const toJson = doc => ({
+  id:        doc._id,
+  src:       doc.imageUrl,
+  title:     doc.title,
+  createdAt: doc.createdAt,
+  category:  doc.category ?? null, // null = never set (older photos)
+  location:  doc.location ?? null,
+  featured:  doc.featured ?? null,
+  order:     doc.order ?? 0,
+  width:     doc.width ?? null,
+  height:    doc.height ?? null,
+  camera:    doc.camera ?? null,
+});
+
+// Check the editable fields that are present. Returns { fields } or { error }.
+const readFields = body => {
+  const fields = {};
+  if (body.title !== undefined) {
+    if (typeof body.title !== 'string' || !body.title.trim()) return { error: 'Title is required' };
+    fields.title = body.title.trim();
   }
-  const session = await Session.create({ adminId: admin._id, ip: req.ip, userAgent: req.get('User-Agent') });
-
-  const token = jwt.sign({ username, jti: session._id.toString() }, process.env.JWT_SECRET, { expiresIn: '15m' });
-  res.json({ token });
+  if (body.category !== undefined) {
+    if (!Image.CATEGORIES.includes(body.category)) return { error: 'Unknown category' };
+    fields.category = body.category;
+  }
+  if (body.location !== undefined) {
+    if (typeof body.location !== 'string') return { error: 'Location must be text' };
+    fields.location = body.location.trim();
+  }
+  if (body.featured !== undefined) {
+    if (typeof body.featured !== 'boolean') return { error: 'Featured must be true or false' };
+    fields.featured = body.featured;
+  }
+  if ((fields.title || '').length > MAX_TEXT || (fields.location || '').length > MAX_TEXT) {
+    return { error: `Title and location can be up to ${MAX_TEXT} characters` };
+  }
+  return { fields };
 };
 
-// POST /api/auth/forgot-password — generate OTP and email it
-exports.forgotPassword = async (req, res) => {
-  otpStore.clear();
-  const otp = generateOtp();
-  otpStore.set(otp, Date.now() + 10 * 60 * 1000);
-
-  try {
-    await mailer.sendMail({
-      from: 'Kliks Admin <onboarding@resend.dev>',
-      to: process.env.ADMIN_EMAIL,
-      subject: 'Kliks Admin — Your OTP',
-      html: `
-        <div style="font-family:sans-serif;max-width:480px;margin:auto;">
-          <h2 style="margin-bottom:8px;">Kliks Admin</h2>
-          <p style="color:#555;">Use this OTP to reset your password. It expires in 10 minutes.</p>
-          <div style="background:#f4f4f4;padding:16px 20px;border-radius:8px;font-size:32px;letter-spacing:8px;font-weight:bold;margin:16px 0;text-align:center;">
-            ${otp}
-          </div>
-          <p style="color:#999;font-size:12px;">If you didn't request this, ignore this email.</p>
-        </div>
-      `,
-    });
-    res.json({ message: 'OTP sent to your registered email.' });
-  } catch (err) {
-    console.error('OTP email failed:', err.message);
-    res.status(500).json({ error: 'Failed to send OTP. Try again.' });
-  }
-};
-
-// POST /api/auth/verify-otp — verify OTP, return a short-lived reset token
-exports.verifyOtp = async (req, res) => {
-  const { otp } = req.body;
-  if (!otp) return res.status(400).json({ error: 'OTP is required.' });
-
-  const expiresAt = otpStore.get(otp);
-  if (!expiresAt || Date.now() > expiresAt) {
-    otpStore.delete(otp);
-    return res.status(400).json({ error: 'Invalid or expired OTP.' });
-  }
-
-  otpStore.delete(otp);
-  const resetToken = jwt.sign({ type: 'password-reset' }, process.env.JWT_SECRET, { expiresIn: '15m' });
-  res.json({ resetToken });
-};
-
-// POST /api/auth/reset-password — validate reset token, update password in DB
-exports.resetPassword = async (req, res) => {
-  const { resetToken, newPassword } = req.body;
-  if (!resetToken || !newPassword) return res.status(400).json({ error: 'Missing fields.' });
-  if (newPassword.length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters.' });
-
-  try {
-    const payload = jwt.verify(resetToken, process.env.JWT_SECRET);
-    if (payload.type !== 'password-reset') throw new Error('Invalid token type');
-  } catch {
-    return res.status(400).json({ error: 'Reset session is invalid or expired. Please request a new OTP.' });
-  }
-
-  const admin = await Admin.findOne({ username: process.env.ADMIN_USERNAME });
-  if (!admin) return res.status(500).json({ error: 'Admin not found.' });
-
-  admin.password = newPassword;
-  admin.passwordChangedAt = new Date();
-  await admin.save();
-
-  // invalidate all sessions for this admin
-  try {
-    await Session.updateMany({ adminId: admin._id }, { valid: false });
-  } catch (err) { console.error('Failed to invalidate sessions:', err.message); }
-
-  res.json({ message: 'Password updated successfully.' });
-};
-
-// POST /api/auth/logout
-exports.logout = async (req, res) => {
-  // token may be in Authorization header or body.token (for keepalive sends)
-  const authHeader = req.headers.authorization;
-  const token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.split(' ')[1] : (req.body && req.body.token);
-  if (!token) return res.status(400).json({ error: 'No token provided' });
-
-  try {
-    const payload = jwt.verify(token, process.env.JWT_SECRET);
-    if (payload.jti) {
-      await Session.findByIdAndUpdate(payload.jti, { valid: false });
-    }
-  } catch {
-    // ignore invalid tokens
-  }
-
-  res.json({ message: 'Logged out' });
-};
-
-// GET /api/images?page=1
+// GET /api/images?page=1&limit=20
 exports.getImages = async (req, res) => {
-  const page = Math.max(1, parseInt(req.query.page) || 1);
-  const skip = (page - 1) * PAGE_SIZE;
+  const page = Math.min(1e6, Math.max(1, parseInt(req.query.page) || 1));
+  const limit = Math.min(MAX_PAGE_SIZE, Math.max(1, parseInt(req.query.limit) || PAGE_SIZE));
 
   const [images, total] = await Promise.all([
-    Image.find().sort({ createdAt: -1 }).skip(skip).limit(PAGE_SIZE).lean(),
+    Image.find().sort({ order: -1, createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean(),
     Image.countDocuments(),
   ]);
 
-  res.json({
-    images: images.map(doc => ({
-      id:        doc._id,
-      src:       doc.imageUrl,
-      title:     doc.title,
-      createdAt: doc.createdAt,
-    })),
-    total,
-    page,
-    pages: Math.ceil(total / PAGE_SIZE),
-  });
+  res.json({ images: images.map(toJson), total, page, pages: Math.ceil(total / limit) });
+};
+
+// GET /api/images/:id
+exports.getImage = async (req, res) => {
+  const doc = isId(req.params.id) && await Image.findById(req.params.id).lean();
+  if (!doc) return res.status(404).json({ error: 'Image not found' });
+  res.json(toJson(doc));
 };
 
 // POST /api/upload  (requires auth + multer middleware)
 exports.uploadImage = async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'No file provided' });
-  const { title } = req.body;
-  if (!title || !title.trim()) return res.status(400).json({ error: 'Title is required' });
 
-  const fileName = `${Date.now()}_${req.file.originalname.replace(/\s+/g, '_')}`;
-
-  const ikResponse = await imagekit.upload({
-    file:   req.file.buffer,
-    fileName,
-    folder: '/KliksImages',
+  const { title = '', category = '', location = '', featured = 'false' } = req.body;
+  const { fields, error } = readFields({
+    title, category, location,
+    featured: { true: true, false: false, '': false }[featured] ?? null,
   });
+  if (error) return res.status(400).json({ error });
+
+  const type = detectType(req.file.buffer);
+  if (!type) return res.status(400).json({ error: 'Only JPEG, PNG, WebP, AVIF and HEIC images are allowed' });
+
+  let ikResponse;
+  try {
+    ikResponse = await imagekit.upload({
+      file:   req.file.buffer,
+      fileName: safeFileName(req.file.originalname, type),
+      folder: '/KliksImages',
+      responseFields: ['metadata'],
+    });
+  } catch (err) {
+    console.error('ImageKit upload failed:', err.message);
+    return res.status(502).json({ error: 'Image storage is not responding. Please try again.' });
+  }
+
+  // one above the current highest, so a new photo comes first even after a reorder
+  const top = await Image.findOne().sort({ order: -1 }).select('order').lean();
 
   const doc = await Image.create({
-    title:    title.trim(),
+    ...fields,
     imageUrl: ikResponse.url,
     fileId:   ikResponse.fileId,
+    order:    (top?.order ?? 0) + 1,
+    ...readSize(ikResponse),
+    camera:   readCamera(ikResponse.metadata),
   });
 
-  res.status(201).json({
-    id:        doc._id,
-    src:       doc.imageUrl,
-    title:     doc.title,
-    createdAt: doc.createdAt,
-  });
+  res.status(201).json(toJson(doc));
+};
+
+// PATCH /api/images/:id  (requires auth)
+exports.updateImage = async (req, res) => {
+  const { fields, error } = readFields(req.body);
+  if (error) return res.status(400).json({ error });
+  if (!Object.keys(fields).length) return res.status(400).json({ error: 'Nothing to update' });
+
+  const doc = isId(req.params.id) && await Image.findByIdAndUpdate(req.params.id, { $set: fields }, { new: true }).lean();
+  if (!doc) return res.status(404).json({ error: 'Image not found' });
+  res.json(toJson(doc));
+};
+
+// PUT /api/images/order  (requires auth) — ids is the full list in display order
+exports.reorderImages = async (req, res) => {
+  const { ids } = req.body;
+  if (!Array.isArray(ids) || !ids.length || !ids.every(isId)) {
+    return res.status(400).json({ error: 'ids must be a list of image ids' });
+  }
+
+  const wanted = new Set(ids.map(id => id.toLowerCase()));
+  const existing = await Image.find().select('_id').lean();
+  if (wanted.size !== ids.length || existing.length !== ids.length || !existing.every(doc => wanted.has(String(doc._id)))) {
+    return res.status(400).json({ error: 'The photo list has changed. Reload the page and try again.' });
+  }
+
+  await Image.bulkWrite(ids.map((id, i) => ({
+    updateOne: { filter: { _id: id }, update: { $set: { order: ids.length - i } } },
+  })));
+  res.json({ message: 'Order saved' });
 };
 
 // DELETE /api/images/:id  (requires auth)
 exports.deleteImage = async (req, res) => {
-  const doc = await Image.findById(req.params.id);
+  const doc = isId(req.params.id) && await Image.findById(req.params.id);
   if (!doc) return res.status(404).json({ error: 'Image not found' });
 
   if (doc.fileId) {

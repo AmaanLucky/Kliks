@@ -1,151 +1,86 @@
-import React from 'react';
-import { Link, useNavigate, useLocation } from 'react-router-dom';
-import { Camera, Menu, X, Sun, Moon } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Menu, Moon, Sun, X } from 'lucide-react';
+import Logo from './Logo';
 
-const Header = ({
-  darkMode,
-  toggleDarkMode,
-  mobileMenuOpen,
-  setMobileMenuOpen
-}) => {
-  const navigate = useNavigate();
-  const location = useLocation();
+const LINKS = [
+  { to: '/#gallery', label: 'Gallery' },
+  { to: '/#places', label: 'Places' },
+  { to: '/#about', label: 'About' },
+  { to: '/#contact', label: 'Contact' },
+];
 
-  const scrollToSection = (sectionId) => {
-    setMobileMenuOpen(false);
-    if (location.pathname !== '/') {
-      navigate('/');
-      return;
-    }
-    const element = document.getElementById(sectionId);
-    if (element) element.scrollIntoView({ behavior: 'smooth' });
-  };
+const iconButton = 'grid h-11 w-11 place-items-center rounded-full transition-colors hover:bg-muted/25';
+
+const Header = ({ overHero, darkMode, toggleDarkMode }) => {
+  const [scrolled, setScrolled] = useState(false);
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > window.innerHeight * 0.7);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (e) => e.key === 'Escape' && setOpen(false);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
+
+  const clear = overHero && !scrolled && !open;
 
   return (
-    <header className={`fixed top-0 w-full z-50 transition-all duration-300 ${
-      darkMode ? 'bg-yellow-900/95 backdrop-blur-sm' : 'bg-white/95 backdrop-blur-sm'
-    } shadow-md`}>
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-16">
-          <Link to="/" className="flex items-center space-x-2">
-            <Camera className={`h-8 w-8 ${darkMode ? 'text-white' : 'text-gray-900'}`} />
-            <span className={`text-xl font-bold ${darkMode ? 'text-white' : 'text-gray-900'}`}>
-              Kliks
-            </span>
-          </Link>
+    <header
+      className={`fixed inset-x-0 top-0 z-40 transition-colors duration-300 ${
+        clear ? 'on-photo text-white' : 'border-b border-line bg-bg text-ink'
+      }`}
+    >
+      <div className="shell flex h-16 items-center justify-between">
+        <Link to="/" aria-label="Kliks home" onClick={() => setOpen(false)}>
+          <Logo />
+        </Link>
 
-          <nav className="hidden md:flex items-center space-x-8">
-            <button
-              onClick={() => scrollToSection('gallery')}
-              className={`transition-colors ${
-                darkMode ? 'text-gray-300 hover:text-black' : 'text-gray-700 hover:text-black'
-              }`}
-            >
-              Gallery
-            </button>
-            <button
-              onClick={() => scrollToSection('about')}
-              className={`transition-colors ${
-                darkMode ? 'text-gray-300 hover:text-black' : 'text-gray-700 hover:text-black'
-              }`}
-            >
-              About
-            </button>
-            <button
-              onClick={() => scrollToSection('contact')}
-              className={`transition-colors ${
-                darkMode ? 'text-gray-300 hover:text-black' : 'text-gray-700 hover:text-black'
-              }`}
-            >
-              Contact
-            </button>
-
-            <Link
-              to="/admin"
-              className={`transition-colors text-m font-small px-2 py-1.5 rounded-lg ${
-                darkMode
-                  ? 'text-gray-300 hover:bg-yellow-950'
-                  : 'text-gray-600 hover:bg-gray-100 hover:text-black'
-              }`}
-            >
-              Admin
-            </Link>
-            <button
-              onClick={toggleDarkMode}
-              className={`p-2 rounded-lg transition-colors ${
-                darkMode
-                  ? 'bg-black hover:bg-yellow-900 text-yellow-400'
-                  : 'bg-gray-100 hover:bg-gray-200 text-gray-600'
-              }`}
-            >
-              {darkMode ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
-            </button>
-          </nav>
-
-          <div className="md:hidden flex items-center space-x-2">
-            <button
-              onClick={toggleDarkMode}
-              className={`p-2 rounded-lg transition-colors duration-500 ${
-                darkMode
-                  ? 'bg-black hover:bg-white text-yellow-400'
-                  : 'bg-gray-100 hover:bg-gray-200 text-gray-600'
-              }`}
-            >
-              {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
-            <button
-              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className={`p-2 rounded-lg transition-colors ${
-                darkMode ? 'text-white hover:bg-gray-800' : 'text-gray-900 hover:bg-gray-100'
-              }`}
-            >
-              {mobileMenuOpen ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
-            </button>
-          </div>
-        </div>
-
-        {mobileMenuOpen && (
-          <div className={`md:hidden absolute top-16 left-0 right-0 transition-all duration-300 ${
-            darkMode ? 'bg-yellow-900/95 backdrop-blur-sm' : 'bg-white/95 backdrop-blur-sm'
-          } shadow-lg`}>
-            <nav className="px-4 py-4 space-y-4">
-              <button
-                onClick={() => scrollToSection('gallery')}
-                className={`block w-full text-left py-2 transition-colors hover:text-black ${
-                  darkMode ? 'text-gray-300 hover:text-black' : 'text-gray-700'
-                }`}
-              >
-                Gallery
-              </button>
-              <button
-                onClick={() => scrollToSection('about')}
-                className={`block w-full text-left py-2 transition-colors hover:text-blue-600 ${
-                  darkMode ? 'text-gray-300 hover:text-blue-400' : 'text-gray-700'
-                }`}
-              >
-                About
-              </button>
-              <button
-                onClick={() => scrollToSection('contact')}
-                className={`block w-full text-left py-2 transition-colors hover:text-blue-600 ${
-                  darkMode ? 'text-gray-300 hover:text-blue-400' : 'text-gray-700'
-                }`}
-              >
-                Contact
-              </button>
-              <Link
-                to="/admin"
-                onClick={() => setMobileMenuOpen(false)}
-                className={`block w-full text-left py-2 transition-colors text-sm font-medium ${
-                  darkMode ? 'text-gray-300 hover:text-white' : 'text-gray-700 hover:text-black'
-                }`}
-              >
-                Admin
+        <div className="flex items-center gap-1">
+          <nav aria-label="Main" className="mr-3 hidden gap-1 md:flex">
+            {LINKS.map((l) => (
+              <Link key={l.to} to={l.to} className="rounded-full px-4 py-2.5 text-sm font-medium underline-offset-8 hover:underline">
+                {l.label}
               </Link>
-            </nav>
-          </div>
-        )}
+            ))}
+          </nav>
+          <button
+            type="button"
+            onClick={toggleDarkMode}
+            aria-label={darkMode ? 'Switch to light theme' : 'Switch to dark theme'}
+            className={iconButton}
+          >
+            {darkMode ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            aria-expanded={open}
+            aria-controls="mobile-menu"
+            aria-label={open ? 'Close menu' : 'Open menu'}
+            className={`${iconButton} md:hidden`}
+          >
+            {open ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
+          </button>
+        </div>
       </div>
+
+      {open && (
+        <nav id="mobile-menu" aria-label="Main" className="shell border-t border-line pb-6 pt-2 md:hidden">
+          {LINKS.map((l) => (
+            <Link key={l.to} to={l.to} onClick={() => setOpen(false)} className="block py-3 font-display text-3xl">
+              {l.label}
+            </Link>
+          ))}
+        </nav>
+      )}
     </header>
   );
 };

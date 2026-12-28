@@ -1,39 +1,67 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import { Heart } from 'lucide-react';
+import { usePhotos } from '../context/PhotosContext';
+import { blurUrl, imageUrl, srcSet } from '../lib/photo';
 
-const PhotoCard = ({ photo, onPhotoClick, darkMode }) => {
+const PhotoCard = ({ photo, sizes, style, className = '', onRatio, list }) => {
+  const location = useLocation();
+  const { likes, toggleLike } = usePhotos();
   const [loaded, setLoaded] = useState(false);
+  const liked = likes.includes(photo.id);
+
+  const handleLoad = (e) => {
+    setLoaded(true);
+    const { naturalWidth, naturalHeight } = e.currentTarget;
+    if (naturalHeight) onRatio?.(photo.id, naturalWidth / naturalHeight);
+  };
 
   return (
     <div
-      className={`group relative overflow-hidden rounded-lg cursor-pointer transform transition-all duration-300 hover:scale-105 hover:shadow-xl ${
-        darkMode ? 'bg-gray-800' : 'bg-gray-100'
-      }`}
-      onClick={() => onPhotoClick(photo)}
+      style={style}
+      className={`on-photo group relative overflow-hidden rounded-md bg-surface bg-cover bg-center ${className}`}
     >
-      {!loaded && (
-        <div
-          className={`absolute inset-0 animate-pulse ${darkMode ? 'bg-yellow-950' : 'bg-black'}`}
-          style={{ paddingBottom: '75%' }}
-        />
-      )}
-
-      <div className="aspect-w-4 aspect-h-3">
+      <div
+        aria-hidden="true"
+        className="absolute inset-0 scale-110 bg-cover bg-center blur-md"
+        style={{ backgroundImage: `url("${blurUrl(photo)}")` }}
+      />
+      <Link
+        to={`/photo/${photo.id}`}
+        state={{ background: location, list }}
+        className="absolute inset-0 text-white focus-visible:!outline-offset-[-4px]"
+      >
         <img
-          src={photo.src}
+          src={imageUrl(photo.src, 'w-600,q-75')}
+          srcSet={srcSet(photo.src, [300, 450, 600, 900, 1200])}
+          sizes={sizes}
           alt={photo.title}
-          onLoad={() => setLoaded(true)}
-          className={`w-full h-full object-cover transition-all duration-700 group-hover:scale-110 ${
+          loading="lazy"
+          decoding="async"
+          onLoad={handleLoad}
+          className={`h-full w-full object-cover transition duration-700 ease-out group-hover:scale-[1.04] ${
             loaded ? 'opacity-100' : 'opacity-0'
           }`}
-          loading="lazy"
         />
-      </div>
-
-      <div className="absolute inset-0 bg-opacity-0 group-hover:bg-opacity-40 transition-all duration-300 flex items-end">
-        <div className="w-full p-4 transform translate-y-full group-hover:translate-y-0 transition-transform duration-300">
-          <h3 className="text-white font-semibold text-lg">{photo.title}</h3>
-        </div>
-      </div>
+        <span
+          aria-hidden="true"
+          className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent p-4 pr-14 pt-14 opacity-0 transition-opacity duration-300 group-focus-within:opacity-100 group-hover:opacity-100"
+        >
+          <span className="block font-display text-xl leading-tight">{photo.title}</span>
+          {photo.location && <span className="mt-1 block text-sm text-white/85">{photo.location}</span>}
+        </span>
+      </Link>
+      <button
+        type="button"
+        onClick={() => toggleLike(photo.id)}
+        aria-pressed={liked}
+        aria-label={`Like ${photo.title}`}
+        className={`absolute bottom-1.5 right-1.5 grid h-11 w-11 place-items-center rounded-full text-white transition-opacity focus-visible:opacity-100 group-hover:opacity-100 ${
+          liked ? '' : 'opacity-0'
+        }`}
+      >
+        <Heart className={`h-5 w-5 drop-shadow ${liked ? 'fill-accent text-accent' : ''}`} />
+      </button>
     </div>
   );
 };

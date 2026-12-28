@@ -1,3 +1,128 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: light;
+    --bg: 255 255 255;
+    --surface: 245 245 245;
+    --ink: 10 37 64;
+    --muted: 77 92 110;
+    --line: 217 222 228;
+    --primary: 10 37 64;
+    --on-primary: 255 255 255;
+    --danger: 185 28 28;
+    --success: 21 111 61;
+  }
+
+  .dark {
+    color-scheme: dark;
+    --bg: 6 24 41;
+    --surface: 10 37 64;
+    --ink: 255 255 255;
+    --muted: 174 188 204;
+    --line: 38 66 97;
+    --primary: 249 198 66;
+    --on-primary: 10 37 64;
+    --danger: 252 145 145;
+    --success: 118 214 155;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    scroll-padding-top: 4rem;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    @apply bg-bg text-ink font-sans antialiased;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  :focus-visible {
+    outline: 3px solid #f9c642;
+    outline-offset: 3px;
+  }
+
+  html:not(.dark) :focus-visible {
+    outline-color: #0a2540;
+  }
+
+  html .on-photo :focus-visible,
+  html .on-photo:focus-visible {
+    outline-color: #f9c642;
+  }
+}
+
+@layer components {
+  .shell {
+    @apply mx-auto w-full max-w-[88rem] px-5 sm:px-8 lg:px-12;
+  }
+
+  .btn {
+    @apply inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full px-6 py-2.5 text-sm font-semibold transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-60;
+  }
+
+  .btn-primary {
+    @apply btn bg-primary text-on-primary hover:bg-primary/85;
+  }
+
+  .btn-outline {
+    @apply btn border border-line text-ink hover:border-ink;
+  }
+
+  .btn-danger {
+    @apply btn bg-red-700 text-white hover:bg-red-800;
+  }
+
+  .field {
+    @apply w-full rounded-lg border border-muted/60 bg-bg px-4 py-3 text-base text-ink placeholder:text-muted transition-colors focus:border-ink;
+  }
+
+  .field-label {
+    @apply mb-2 block text-sm font-medium text-ink;
+  }
+
+  /* Lines the first card up with the page margin while the row runs to the screen edge. */
+  .strip {
+    --edge: max(1.25rem, calc((100vw - 88rem) / 2 + 3rem));
+    padding-inline: var(--edge);
+    scroll-padding-inline: var(--edge);
+  }
+
+  .section-title {
+    @apply font-display text-4xl font-medium leading-[1.08] tracking-tight sm:text-5xl lg:text-6xl;
+  }
+}
+
+@layer utilities {
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

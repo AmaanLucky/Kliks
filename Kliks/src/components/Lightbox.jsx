@@ -1,102 +1,135 @@
-import React, { useEffect } from 'react';
-import { X, ChevronLeft, ChevronRight } from 'lucide-react';
+import { useEffect, useRef } from 'react';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { Helmet } from 'react-helmet-async';
+import { usePhotos } from '../context/PhotosContext';
+import { blurUrl, imageUrl, srcSet } from '../lib/photo';
+import PhotoInfo from './PhotoInfo';
 
-const Lightbox = ({
-  photo,
-  onClose,
-  onNext,
-  onPrevious,
-  darkMode,
-  hasNext,
-  hasPrevious,
-}) => {
+const WIDTHS = [900, 1600, 2400];
+const round = 'grid h-12 w-12 place-items-center rounded-full bg-black/55 text-white transition-colors hover:bg-white hover:text-black';
+
+const Lightbox = () => {
+  const { id } = useParams();
+  const { photos, visible } = usePhotos();
+  const navigate = useNavigate();
+  const { state } = useLocation();
+  const dialogRef = useRef(null);
+  const touch = useRef(null);
+
+  // Step through the set the photo was opened from, else the filtered gallery, else everything.
+  const opened = state?.list && photos.filter((p) => state.list.includes(p.id));
+  const list = [opened, visible, photos].find((set) => set?.some((p) => p.id === id)) ?? [];
+  const index = list.findIndex((p) => p.id === id);
+  const photo = list[index];
+  const previous = list[index - 1];
+  const next = list[index + 1];
+
+  const close = () => navigate(-1);
+  const go = (target) => target && navigate(`/photo/${target.id}`, { replace: true, state });
+
   useEffect(() => {
-    const handleKeyDown = (e) => {
-      if (!photo) return;
-      
-      switch (e.key) {
-        case 'Escape':
-          onClose();
-          break;
-        case 'ArrowLeft':
-          if (hasPrevious) onPrevious();
-          break;
-        case 'ArrowRight':
-          if (hasNext) onNext();
-          break;
-      }
-    };
-
-    if (photo) {
-      document.addEventListener('keydown', handleKeyDown);
-      document.body.style.overflow = 'hidden';
-    }
-
+    const dialog = dialogRef.current;
+    if (!dialog) return undefined;
+    if (!dialog.open) dialog.showModal();
+    document.documentElement.style.overflow = 'hidden';
     return () => {
-      document.removeEventListener('keydown', handleKeyDown);
-      document.body.style.overflow = 'unset';
+      document.documentElement.style.overflow = '';
     };
-  }, [photo, onClose, onNext, onPrevious, hasNext, hasPrevious]);
+  }, []);
+
+  useEffect(() => {
+    [previous, next].filter(Boolean).forEach((p) => {
+      const img = new Image();
+      img.sizes = '100vw';
+      img.srcset = srcSet(p.src, WIDTHS, 80);
+    });
+  }, [previous, next]);
 
   if (!photo) return null;
 
-  const handleBackdropClick = (e) => {
-    if (e.target === e.currentTarget) {
-      onClose();
-    }
+  const onKeyDown = (e) => {
+    if (e.key === 'ArrowLeft') go(previous);
+    if (e.key === 'ArrowRight') go(next);
+  };
+
+  const onTouchEnd = (e) => {
+    const start = touch.current;
+    touch.current = null;
+    if (!start || e.changedTouches.length !== 1) return;
+    const dx = e.changedTouches[0].clientX - start.x;
+    const dy = e.changedTouches[0].clientY - start.y;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) go(dx < 0 ? next : previous);
   };
 
   return (
-    <div 
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-90 backdrop-blur-sm"
-      onClick={handleBackdropClick}
+    <dialog
+      ref={dialogRef}
+      aria-label={photo.title}
+      onKeyDown={onKeyDown}
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+      className="on-photo m-0 h-[100dvh] max-h-none w-screen max-w-none bg-black text-white animate-lightbox"
     >
-      {/* Close Button */}
-      <button
-        onClick={onClose}
-        className="absolute top-6 right-6 z-10 p-2 rounded-full bg-white bg-opacity-50 text-black hover:bg-opacity-70 transition-all duration-200"
-      >
-        <X className="h-6 w-6" />
-      </button>
-
-      {/* Navigation Buttons */}
-      {hasPrevious && (
-        <button
-          onClick={onPrevious}
-          className="absolute left-6 z-10 p-3 rounded-full bg-white bg-opacity-50 text-black hover:bg-opacity-70 transition-all duration-200"
+      <Helmet>
+        <title>{`${photo.title} | Kliks`}</title>
+      </Helmet>
+      <div className="flex h-full flex-col">
+        <div
+          className="relative min-h-0 flex-1 touch-pan-y"
+          onTouchStart={(e) => {
+            touch.current = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
+          }}
+          onTouchEnd={onTouchEnd}
+          onClick={(e) => e.target === e.currentTarget && close()}
         >
-          <ChevronLeft className="h-8 w-8" />
-        </button>
-      )}
-
-      {hasNext && (
-        <button
-          onClick={onNext}
-          className="absolute right-6 z-10 p-3 rounded-full bg-white bg-opacity-50 text-black hover:bg-opacity-70 transition-all duration-200"
-        >
-          <ChevronRight className="h-8 w-8" />
-        </button>
-      )}
-
-      {/* Main Content */}
-      <div className="max-w-7xl max-h-full mx-auto px-4 flex flex-col items-center justify-center">
-        <div className="relative">
           <img
-            src={photo.src}
-            alt={photo.alt}
-            className="max-w-full max-h-[80vh] object-contain rounded-lg shadow-2xl"
+            key={photo.id}
+            src={imageUrl(photo.src, 'w-1600,q-80')}
+            srcSet={srcSet(photo.src, WIDTHS, 80)}
+            sizes={`min(100vw, ${Math.round(photo.ratio * 85)}vh)`}
+            alt={photo.title}
+            style={{
+              aspectRatio: photo.ratio,
+              width: `min(100%, calc((100dvh - 9rem) * ${photo.ratio}))`,
+              backgroundImage: `url("${blurUrl(photo)}")`,
+            }}
+            className="absolute inset-0 m-auto max-h-full bg-cover object-contain animate-photo"
           />
+
+          <p className="absolute left-4 top-4 rounded-full bg-black/55 px-3 py-1.5 text-sm tabular-nums" aria-live="polite">
+            {index + 1} of {list.length}
+          </p>
+          <button type="button" onClick={close} aria-label="Close" className={`${round} absolute right-3 top-3`}>
+            <X className="h-6 w-6" />
+          </button>
+          {previous && (
+            <button type="button" onClick={() => go(previous)} aria-label="Previous photo" className={`${round} absolute left-3 top-1/2 hidden -translate-y-1/2 sm:grid`}>
+              <ChevronLeft className="h-6 w-6" />
+            </button>
+          )}
+          {next && (
+            <button type="button" onClick={() => go(next)} aria-label="Next photo" className={`${round} absolute right-3 top-1/2 hidden -translate-y-1/2 sm:grid`}>
+              <ChevronRight className="h-6 w-6" />
+            </button>
+          )}
         </div>
 
-        {/* Photo Info */}
-        <div className={`mt-6 text-center max-w-2xl px-4 ${
-          darkMode ? 'text-white' : 'text-white'
-        }`}>
-          <h2 className="text-2xl font-bold mb-2">{photo.title}</h2>
-          
+        <div className="shell shrink-0 py-4">
+          <PhotoInfo key={photo.id} photo={photo} />
+          <div className="mt-2 flex justify-between sm:hidden">
+            <button type="button" className="btn -ml-3 px-3" disabled={!previous} onClick={() => go(previous)}>
+              <ChevronLeft className="h-5 w-5" /> Previous
+            </button>
+            <button type="button" className="btn -mr-3 px-3" disabled={!next} onClick={() => go(next)}>
+              Next <ChevronRight className="h-5 w-5" />
+            </button>
+          </div>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 };
 

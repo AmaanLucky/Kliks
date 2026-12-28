@@ -1,25 +1,22 @@
-import { useState, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 export function useLocalStorage(key, initialValue) {
-  const [storedValue, setStoredValue] = useState(() => {
+  const [value, setValue] = useState(() => {
     try {
       const item = window.localStorage.getItem(key);
-      return item ? JSON.parse(item) : initialValue;
-    } catch (error) {
-      console.error(`Error reading localStorage key "${key}":`, error);
+      return item === null ? initialValue : JSON.parse(item);
+    } catch {
       return initialValue;
     }
   });
 
-  const setValue = (value) => {
+  useEffect(() => {
     try {
-      const valueToStore = value instanceof Function ? value(storedValue) : value;
-      setStoredValue(valueToStore);
-      window.localStorage.setItem(key, JSON.stringify(valueToStore));
-    } catch (error) {
-      console.error(`Error setting localStorage key "${key}":`, error);
+      window.localStorage.setItem(key, JSON.stringify(value));
+    } catch {
+      // Storage can be full or blocked; the value still works for this visit.
     }
-  };
+  }, [key, value]);
 
-  return [storedValue, setValue];
+  return [value, useCallback((next) => setValue(next), [])];
 }

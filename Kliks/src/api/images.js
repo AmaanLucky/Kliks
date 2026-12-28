@@ -1,57 +1,60 @@
 const BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000';
 
-const parseJsonWithAuthCheck = async (res) => {
-  const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && data && data.error && data.error.toLowerCase().includes('password changed')) {
-    try { window.dispatchEvent(new CustomEvent('auth:password-changed', { detail: data.error })); } catch (e) {}
+// Every call resolves to the JSON body; failures carry an `error` string and the HTTP `status`.
+const request = async (path, { token, json, ...options } = {}) => {
+  const headers = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (json !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    options.body = JSON.stringify(json);
   }
-  return data;
+  const res = await fetch(`${BASE}/api${path}`, { ...options, headers });
+  const data = await res.json().catch(() => ({}));
+  if (res.ok) return data;
+
+  const error = data.error || 'Something went wrong. Please try again.';
+  if (res.status === 401 && error.toLowerCase().includes('password changed')) {
+    window.dispatchEvent(new CustomEvent('auth:password-changed', { detail: error }));
+  }
+  return { ...data, error, status: res.status };
 };
 
-export const getImages = (page = 1) =>
-  fetch(`${BASE}/api/images?page=${page}`).then(parseJsonWithAuthCheck);
+export const getImages = (page = 1, limit = 100) => request(`/images?page=${page}&limit=${limit}`);
+
+// Reads `pages` from each response, so it works whatever page size the server applies.
+export const getAllImages = async () => {
+  const first = await getImages(1);
+  if (first.error) throw new Error(first.error);
+  const rest = await Promise.all(
+    Array.from({ length: Math.max(0, first.pages - 1) }, (_, i) => getImages(i + 2)),
+  );
+  const failed = rest.find((r) => r.error);
+  if (failed) throw new Error(failed.error);
+  return [first, ...rest].flatMap((r) => r.images);
+};
 
 export const login = (username, password) =>
-  fetch(`${BASE}/api/auth/login`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, password }),
-  }).then(parseJsonWithAuthCheck);
-
-export const uploadImage = (formData, token) =>
-  fetch(`${BASE}/api/upload`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}` },
-    body: formData,
-  }).then(parseJsonWithAuthCheck);
-
-export const deleteImage = (id, token) =>
-  fetch(`${BASE}/api/images/${id}`, {
-    method: 'DELETE',
-    headers: { Authorization: `Bearer ${token}` },
-  }).then(parseJsonWithAuthCheck);
-
-export const forgotPassword = () =>
-  fetch(`${BASE}/api/auth/forgot-password`, { method: 'POST' }).then(parseJsonWithAuthCheck);
-
-export const verifyOtp = (otp) =>
-  fetch(`${BASE}/api/auth/verify-otp`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ otp }),
-  }).then(parseJsonWithAuthCheck);
-
-export const resetPassword = (resetToken, newPassword) =>
-  fetch(`${BASE}/api/auth/reset-password`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ resetToken, newPassword }),
-  }).then(parseJsonWithAuthCheck);
+  request('/auth/login', { method: 'POST', json: { username, password } });
 
 export const logout = (token) =>
-  fetch(`${BASE}/api/auth/logout`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    body: JSON.stringify({}),
-    keepalive: true,
-  }).then(parseJsonWithAuthCheck).catch(() => ({ error: 'logout-failed' }));
+  request('/auth/logout', { method: 'POST', token, json: {}, keepalive: true }).catch(() => ({ error: 'logout-failed' }));
+
+export const forgotPassword = () => request('/auth/forgot-password', { method: 'POST' });
+
+export const verifyOtp = (otp) => request('/auth/verify-otp', { method: 'POST', json: { otp } });
+
+export const resetPassword = (resetToken, newPassword) =>
+  request('/auth/reset-password', { method: 'POST', json: { resetToken, newPassword } });
+
+// formData: image, title, category, location, featured ('true' | 'false')
+export const uploadImage = (formData, token) =>
+  request('/upload', { method: 'POST', token, body: formData });
+
+// changes: any of { title, category, location, featured }
+export const updateImage = (id, changes, token) =>
+  request(`/images/${id}`, { method: 'PATCH', token, json: changes });
+
+export const reorderImages = (ids, token) =>
+  request('/images/order', { method: 'PUT', token, json: { ids } });
+
+export const deleteImage = (id, token) => request(`/images/${id}`, { method: 'DELETE', token });

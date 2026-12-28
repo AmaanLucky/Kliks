@@ -1,33 +1,23 @@
 require('dotenv').config();
 const dns = require('dns');
 dns.setDefaultResultOrder('ipv4first');
-const express = require('express');
-const cors = require('cors');
+const app = require('./app');
 const connectDB = require('./config/db');
-const imageRoutes = require('./routes/images');
-const Admin = require('./models/Admin');
+const setupAdmin = require('./utils/setupAdmin');
 
-const app = express();
 const PORT = process.env.PORT || 5000;
 
-app.use(cors({ origin: process.env.CORS_ORIGIN || '*' }));
-app.use(express.json());
-
-app.use('/api', imageRoutes);
-
-app.get('/health', (req, res) => res.json({ status: 'ok' }));
+if (!process.env.JWT_SECRET) {
+  console.error('JWT_SECRET is not set');
+  process.exit(1);
+}
+if (process.env.JWT_SECRET.length < 32) console.warn('WARNING: JWT_SECRET is short. Use a random value of 32+ characters.');
+if (!process.env.CORS_ORIGIN) console.warn('WARNING: CORS_ORIGIN is not set, so any website can call this API.');
 
 connectDB().then(async () => {
-  const existing = await Admin.findOne({ username: process.env.ADMIN_USERNAME });
-  if (!existing) {
-    await Admin.create({
-      username: process.env.ADMIN_USERNAME,
-      password: process.env.ADMIN_PASSWORD,
-    });
-    console.log('Admin seeded from env vars');
-  }
+  await setupAdmin();
   app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
 }).catch(err => {
-  console.error('DB connection failed:', err.message);
+  console.error('Startup failed:', err.message);
   process.exit(1);
 });

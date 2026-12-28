@@ -5,7 +5,7 @@ const schema = new mongoose.Schema({
   valid: { type: Boolean, default: true },
   ip: { type: String },
   userAgent: { type: String },
-  createdAt: { type: Date, default: Date.now },
+  createdAt: { type: Date, default: Date.now, expires: '7d' }, // MongoDB deletes the record (it holds an IP) after 7 days
   lastSeenAt: { type: Date, default: Date.now },
 });
 
